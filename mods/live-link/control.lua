@@ -328,8 +328,14 @@ end
 
 local OPS = {}
 
+-- The data-stage changes in force in this game: those applied when the game was started.
+local function data_changes()
+  local record = prototypes.mod_data["live-link-changes"]
+  return record and record.data.names or {}
+end
+
 OPS.ping = function()
-  return { protocol = PROTOCOL, version = script.active_mods["live-link"], tick = game.tick, players = #game.players }
+  return { protocol = PROTOCOL, version = script.active_mods["live-link"], tick = game.tick, players = #game.players, data_changes = data_changes() }
 end
 
 OPS.lua = function(request)
@@ -482,36 +488,390 @@ OPS.craft = function(request)
   return { started = player.begin_crafting{ recipe = request.recipe, count = request.count or 1 } }
 end
 
+-- The item that places an entity, as a player's cursor would hold it.
+local function item_for(entity_name)
+  local entity = prototypes.entity[entity_name]
+  if entity == nil then
+    error("no entity named " .. tostring(entity_name))
+  end
+  local items = entity.items_to_place_this
+  if items == nil or items[1] == nil then
+    error(entity_name .. " is placed by no item")
+  end
+  return items[1].name
+end
+
+-- Builds as the player would: from the actor's inventory, in reach, where the actor could place it. items are
+-- moved from the actor's inventory into the new building (fuel, ingredients); recipe is set on it.
 OPS.build = function(request)
   local player = player_of(request)
-  local item = prototypes.item[request.item]
+  local actor = request.character ~= nil and actor_of(request) or player
+  local item_name = request.item or item_for(request.entity)
+  local item = prototypes.item[item_name]
   if item == nil then
-    error("no item named " .. tostring(request.item))
+    error("no item named " .. tostring(item_name))
   end
   local place = item.place_result
   if place == nil then
-    error(request.item .. " places nothing")
+    error(item_name .. " places nothing")
   end
   local spec = { name = place.name, position = position_of(request.position), direction = request.direction or defines.direction.north }
   if request.ghost then
-    local ghost = player.surface.create_entity{ name = "entity-ghost", inner_name = place.name, position = spec.position, direction = spec.direction, force = player.force, player = player }
+    local ghost = actor.surface.create_entity{ name = "entity-ghost", inner_name = place.name, position = spec.position, direction = spec.direction, force = actor.force, player = player }
+    if request.recipe ~= nil then
+      ghost.set_recipe(request.recipe)
+    end
     return { ghost = describe(ghost, 1) }
   end
-  if player.get_item_count(request.item) < 1 then
-    error("the player has no " .. request.item)
+  local short = {}
+  if actor.get_item_count(item_name) < 1 then
+    short[item_name] = 1
   end
-  if not player.can_place_entity(spec) then
-    error("the player cannot place " .. place.name .. " there (blocked or out of reach)")
+  for name, count in pairs(request.items or {}) do
+    local need = count + (name == item_name and 1 or 0)
+    if actor.get_item_count(name) < need then
+      short[name] = need - actor.get_item_count(name)
+    end
   end
-  local built = player.surface.create_entity{
-    name = place.name, position = spec.position, direction = spec.direction, force = player.force, player = player,
+  if next(short) ~= nil then
+    error("not enough in the inventory: short " .. helpers.table_to_json(short))
+  end
+  if not actor.can_place_entity(spec) then
+    error("cannot place " .. place.name .. " at " .. spec.position.x .. "," .. spec.position.y .. " (blocked or out of reach)")
+  end
+  local built = actor.surface.create_entity{
+    name = place.name, position = spec.position, direction = spec.direction, force = actor.force, player = player,
     raise_built = true, fast_replace = true, spill = true,
   }
   if built == nil then
     error("the game refused to build " .. place.name)
   end
-  player.remove_item{ name = request.item, count = 1 }
+  actor.remove_item{ name = item_name, count = 1 }
+  if request.recipe ~= nil then
+    built.set_recipe(request.recipe)
+  end
+  for name, count in pairs(request.items or {}) do
+    local inserted = built.insert{ name = name, count = count }
+    actor.remove_item{ name = name, count = inserted }
+  end
   return { built = describe(built, 1) }
+end
+
+-- Layouts: a standard build's entities placed relative to an anchor --------------------------------
+
+local function rotate(v, quarter_turns)
+  local x, y = v.x, v.y
+  for _ = 1, quarter_turns % 4 do
+    x, y = -y, x
+  end
+  return { x = x, y = y }
+end
+
+-- The build's entities at an anchor, turned clockwise by quarter turns about it.
+local function layout_at(entities, anchor, rotation)
+  local out = {}
+  for i, e in ipairs(entities) do
+    local p = rotate(e.position, rotation)
+    local proto = prototypes.entity[e.name]
+    if proto == nil then
+      error("no entity named " .. tostring(e.name))
+    end
+    local placers = proto.items_to_place_this
+    out[i] = {
+      name = e.name, position = { x = anchor.x + p.x, y = anchor.y + p.y },
+      direction = ((e.direction or 0) + 4 * rotation) % 16, recipe = e.recipe, items = e.items,
+      item = placers and placers[1] and placers[1].name or nil,
+    }
+  end
+  return out
+end
+
+-- What stops a layout being built: an entity blocked, or a drill not wholly on the resource asked for.
+local function problems_of(surface, force, layout, resource)
+  local problems = {}
+  for i, e in ipairs(layout) do
+    local proto = prototypes.entity[e.name]
+    if not surface.can_place_entity{ name = e.name, position = e.position, direction = e.direction, force = force, build_check_type = defines.build_check_type.manual } then
+      problems[#problems + 1] = { entity = i, name = e.name, problem = "blocked" }
+    elseif proto.type == "mining-drill" then
+      local r = proto.mining_drill_radius
+      local area = { { e.position.x - r, e.position.y - r }, { e.position.x + r, e.position.y + r } }
+      local side = math.ceil(2 * r - 0.001)
+      local all = surface.count_entities_filtered{ area = area, type = "resource" }
+      if resource == nil then
+        if all == 0 then
+          problems[#problems + 1] = { entity = i, name = e.name, problem = "no resource under it" }
+        end
+      else
+        local wanted = surface.count_entities_filtered{ area = area, type = "resource", name = resource }
+        if wanted < side * side or all > wanted then
+          problems[#problems + 1] = { entity = i, name = e.name, problem = "not wholly on " .. resource, tiles = wanted, of = side * side }
+        end
+      end
+    end
+  end
+  return problems
+end
+
+local function round(v)
+  return math.floor(v + 0.5)
+end
+
+-- Where a build fits. With anchor, checks there only; otherwise searches near a position for the nearest
+-- anchor where every entity can be placed. site says where to look: resource (the drills sit wholly on it),
+-- tile_layer (a tile with that collision layer, e.g. water_tile), each at the point entity + at.
+OPS.fit = function(request)
+  local surface = request.surface and game.surfaces[request.surface] or player_of(request).surface
+  local force = request.force or "player"
+  local site = request.site or {}
+  local rotations = request.rotation ~= nil and { request.rotation } or { 0, 1, 2, 3 }
+  if request.anchor ~= nil then
+    local layout = layout_at(request.entities, request.anchor, rotations[1])
+    local problems = problems_of(surface, force, layout, site.resource)
+    return { found = #problems == 0, anchor = request.anchor, rotation = rotations[1], entities = layout, problems = problems }
+  end
+  local center = request.near and position_of(request.near) or player_of(request).position
+  local radius = request.radius or 64
+  local points = {}
+  if site.resource ~= nil then
+    for _, r in pairs(surface.find_entities_filtered{ position = center, radius = radius, type = "resource", name = site.resource }) do
+      points[#points + 1] = r.position
+    end
+  elseif site.tile_layer ~= nil then
+    for _, t in pairs(surface.find_tiles_filtered{ position = center, radius = radius, collision_mask = site.tile_layer }) do
+      points[#points + 1] = { x = t.position.x + 0.5, y = t.position.y + 0.5 }
+    end
+  else
+    local r = math.ceil(radius)
+    for x = -r, r do
+      for y = -r, r do
+        if x * x + y * y <= radius * radius then
+          points[#points + 1] = { x = round(center.x) + x + 0.5, y = round(center.y) + y + 0.5 }
+        end
+      end
+    end
+  end
+  table.sort(points, function(a, b) return distance(a, center) < distance(b, center) end)
+  local first = request.entities[(site.entity or 0) + 1]
+  if first == nil then
+    error("site.entity names no entity of the build")
+  end
+  local at = site.at or { x = 0, y = 0 }
+  local point = { x = first.position.x + at.x, y = first.position.y + at.y }
+  local limit = request.max_tries or 20000
+  local tried, seen, nearest = 0, {}, nil
+  for _, p in ipairs(points) do
+    for _, rotation in ipairs(rotations) do
+      local offset = rotate(point, rotation)
+      local anchor = { x = round(p.x - offset.x), y = round(p.y - offset.y) }
+      local key = anchor.x .. "," .. anchor.y .. "," .. rotation
+      if not seen[key] then
+        seen[key] = true
+        tried = tried + 1
+        local layout = layout_at(request.entities, anchor, rotation)
+        local problems = problems_of(surface, force, layout, site.resource)
+        if #problems == 0 then
+          return { found = true, anchor = anchor, rotation = rotation, entities = layout, problems = problems, tried = tried, distance = distance(anchor, center) }
+        end
+        nearest = nearest or { anchor = anchor, rotation = rotation, problems = problems }
+        if tried >= limit then
+          return { found = false, tried = tried, nearest = nearest }
+        end
+      end
+    end
+  end
+  return { found = false, tried = tried, candidates = #points, nearest = nearest }
+end
+
+-- Places a layout at once, without a player: built (as a script would, at no cost, items created) or as
+-- ghosts for robots or the player to build. Every entity is checked before any is placed.
+OPS.place = function(request)
+  local surface = request.surface and game.surfaces[request.surface] or player_of(request).surface
+  local force = request.force or "player"
+  local ghost = request.mode == "ghost"
+  if request.mode ~= "ghost" and request.mode ~= "instant" then
+    error("mode must be instant or ghost")
+  end
+  for i, e in ipairs(request.entities) do
+    if not surface.can_place_entity{ name = e.name, position = e.position, direction = e.direction, force = force, build_check_type = defines.build_check_type[ghost and "manual_ghost" or "script"] } then
+      error("entity " .. i .. " (" .. e.name .. ") cannot be placed at " .. e.position.x .. "," .. e.position.y)
+    end
+  end
+  local placed = {}
+  local ok, err = pcall(function()
+    for i, e in ipairs(request.entities) do
+      local built
+      if ghost then
+        built = surface.create_entity{ name = "entity-ghost", inner_name = e.name, position = e.position, direction = e.direction, force = force, raise_built = true }
+      else
+        built = surface.create_entity{ name = e.name, position = e.position, direction = e.direction, force = force, raise_built = true }
+      end
+      if built == nil then
+        error("the game refused entity " .. i .. " (" .. e.name .. ")")
+      end
+      placed[i] = built
+      if e.recipe ~= nil then
+        built.set_recipe(e.recipe)
+      end
+      if not ghost then
+        for name, count in pairs(e.items or {}) do
+          built.insert{ name = name, count = count }
+        end
+      end
+    end
+  end)
+  if not ok then
+    -- Nothing of a half-placed build is left standing.
+    for _, made in pairs(placed) do
+      if made.valid then
+        made.destroy()
+      end
+    end
+    error(err)
+  end
+  local out = {}
+  for i, built in ipairs(placed) do
+    out[i] = { name = built.name, ghost_of = ghost and built.ghost_name or nil, position = built.position, direction = built.direction }
+  end
+  return { placed = out, surface = surface.name }
+end
+
+-- The situation a build is made in: which map, how far the game is, where the player is.
+OPS.situation = function(request)
+  local player = player_of(request)
+  local surface = player.surface
+  local force = player.force
+  local researched = 0
+  for _, tech in pairs(force.technologies) do
+    if tech.researched then
+      researched = researched + 1
+    end
+  end
+  local asked = {}
+  for _, name in ipairs(request.technologies or {}) do
+    local tech = force.technologies[name]
+    if tech == nil then
+      error("no technology named " .. name)
+    end
+    asked[name] = tech.researched
+  end
+  return {
+    seed = surface.map_gen_settings.seed, surface = surface.name, tick = game.tick,
+    researched = researched, research = force.current_research and force.current_research.name or nil,
+    evolution = game.forces.enemy.get_evolution_factor(surface), position = player.position, technologies = asked,
+  }
+end
+
+-- Where the actor is, how far it builds, and which of the items asked it is short of.
+OPS.actor = function(request)
+  local actor = request.character ~= nil and actor_of(request) or player_of(request)
+  local short = {}
+  for name, count in pairs(request.items or {}) do
+    local have = actor.get_item_count(name)
+    if have < count then
+      short[name] = count - have
+    end
+  end
+  return { position = actor.position, build_distance = actor.build_distance, short = short }
+end
+
+-- An entity's size in tiles, turned with it.
+local function tile_size(name, direction)
+  local proto = prototypes.entity[name]
+  if direction % 8 == 4 then
+    return proto.tile_height, proto.tile_width
+  end
+  return proto.tile_width, proto.tile_height
+end
+
+-- A build's entities read from the game: from an area of the map, or from a blueprint string. Positions are
+-- moved so the build's top-left tile corner is 0,0, keeping each entity on the tile grid.
+OPS.capture = function(request)
+  local found = {}
+  if request.area ~= nil then
+    local surface = request.surface and game.surfaces[request.surface] or player_of(request).surface
+    for _, e in pairs(surface.find_entities_filtered{ area = request.area, force = request.force or "player" }) do
+      if e.type ~= "character" then
+        local recipe = nil
+        if e.type == "assembling-machine" then
+          local r = e.get_recipe()
+          recipe = r and r.name or nil
+        end
+        found[#found + 1] = { name = e.name, position = e.position, direction = e.direction, recipe = recipe }
+      end
+    end
+  elseif request.blueprint ~= nil then
+    local inventory = game.create_inventory(1)
+    local stack = inventory[1]
+    stack.set_stack{ name = "blueprint" }
+    local result = stack.import_stack(request.blueprint)
+    if result ~= 0 or not stack.is_blueprint_setup() then
+      inventory.destroy()
+      error("the blueprint string could not be read as a blueprint (import result " .. result .. ")")
+    end
+    for _, e in pairs(stack.get_blueprint_entities() or {}) do
+      found[#found + 1] = { name = e.name, position = e.position, direction = e.direction or 0, recipe = e.recipe }
+    end
+    inventory.destroy()
+    -- A blueprint's positions are relative to its centre: move them back onto the tile grid the first entity needs.
+    if found[1] ~= nil then
+      local w, hgt = tile_size(found[1].name, found[1].direction)
+      local sx = ((w % 2 == 1) and 0.5 or 0) - (found[1].position.x % 1)
+      local sy = ((hgt % 2 == 1) and 0.5 or 0) - (found[1].position.y % 1)
+      for _, e in ipairs(found) do
+        e.position = { x = e.position.x + sx, y = e.position.y + sy }
+      end
+    end
+  else
+    error("capture needs an area or a blueprint")
+  end
+  if found[1] == nil then
+    error("nothing to capture")
+  end
+  local left, top = math.huge, math.huge
+  for _, e in ipairs(found) do
+    local w, hgt = tile_size(e.name, e.direction)
+    left = math.min(left, e.position.x - w / 2)
+    top = math.min(top, e.position.y - hgt / 2)
+  end
+  left, top = math.floor(left + 0.01), math.floor(top + 0.01)
+  for _, e in ipairs(found) do
+    e.position = { x = e.position.x - left, y = e.position.y - top }
+  end
+  table.sort(found, function(a, b) return a.position.y < b.position.y or (a.position.y == b.position.y and a.position.x < b.position.x) end)
+  return { entities = found }
+end
+
+local STATUS_NAMES = {}
+for name, value in pairs(defines.entity_status) do
+  STATUS_NAMES[value] = name
+end
+
+-- How the entities of a placed build are doing, found by name and position.
+OPS.status = function(request)
+  local surface = game.surfaces[request.surface]
+  if surface == nil then
+    error("no surface named " .. tostring(request.surface))
+  end
+  local out = {}
+  for i, e in ipairs(request.entities) do
+    local found = surface.find_entity(e.name, e.position) or surface.find_entity("entity-ghost", e.position)
+    if found == nil then
+      out[i] = { name = e.name, gone = true }
+    else
+      local d = { name = found.name, status = found.status and STATUS_NAMES[found.status] or nil }
+      local ok, finished = pcall(function() return found.products_finished end)
+      if ok then
+        d.products_finished = finished
+      end
+      local okf, fluids = pcall(function() return found.get_fluid_contents() end)
+      if okf and next(fluids) ~= nil then
+        d.fluids = fluids
+      end
+      out[i] = d
+    end
+  end
+  return { tick = game.tick, entities = out }
 end
 
 OPS.task = function(request)

@@ -32,14 +32,23 @@ rather than written tool by tool.
 ## Steps
 1. The link into Jeff's own game: the mod (`mods/live-link`) and the MCP server (`mcp/`,
    registered with Claude Code as `factorio-live`). Done 2026-12-21: installed in the game's mods
-   folder and enabled. Left: the Steam launch option `--enable-lua-udp 34210`.
+   folder and enabled. The Steam launch option `--enable-lua-udp 34210` is set.
 2. Read and change anything: `lua`, `get`, `set`, `call` with handles to game objects, events,
    and `api`, which searches `runtime-api.json`. Done 2026-12-21.
 3. Pictures of the game: `screenshot`. Done 2026-12-21.
 4. Player actions: `walk_to` (the game's pathfinder), `mine`, `craft`, `build` (from the
    inventory, or a ghost), research through `call`. Done 2026-12-21.
-5. Next: what Satisfactory's three layers add on top. Standard builds made from these tools, then
-   an opening book; and the data stage (changing prototypes, which needs a restart).
+5. What Satisfactory's three layers add on top, and the data stage. Done 2026-12-21:
+   - Standard builds (`library/builds`): `burner-coal-pair`, `burner-smelter` (ore, fuel, count) and
+     `steam-power`. `fit_build` finds the nearest place one fits, `place_build` builds it as the player
+     (walks into reach, uses the inventory, refuses up front if short), at once at no cost, or as ghosts,
+     `build_status` reads how it is doing, and `save_build` adds one read from the map or a blueprint.
+   - The opening book (`library/openings.json`, `library/records.jsonl`): every placement is recorded with
+     the map's seed and the tick, outcomes when judged; `book` ranks openings by their finished runs and
+     names the next step in this game. One opening, `burner-start`, from coal to the first research.
+   - The data stage (`data_stage`): Lua run on `data.raw` when the game starts, kept in the game's copy
+     of Live Link; the running game reports the changes in force, and a failing one stops the start
+     with its name.
 
 ## The guide, once built on top
 Decided by Jeff on 2026-12-21: a guide follows science, then safety, then the rocket.
@@ -97,6 +106,12 @@ The throwaway reader and drive-test mods and the test client are in `out/`, not 
   while a script mines, so mining never relies on what is selected.
 - Mining takes what is on top: ore under a building is refused by handle, and a position means
   what a player clicking there would mine.
+- Factorio 2.1 has no `LuaFluidBox`: fluids are read on the entity (`get_fluid_contents`,
+  `get_fluid_box_pipe_connections`), and an offshore pump has none to read. Blueprint methods are on
+  `LuaItemCommon` and still answer through an item stack.
+- The game writes an empty Lua table as `{}`, so an empty list comes back as an object.
+- The steam-power layout was measured in the game (pump facing west, boiler two tiles east of it,
+  engines north of the boiler), not taken from a wiki.
 
 ## Log
 - 2026-12-18: folder made; handed over as a guide plan.
@@ -105,3 +120,9 @@ The throwaway reader and drive-test mods and the test client are in `out/`, not 
 - 2026-12-21: steps 1 to 4 built and tested (16 tests on a hosted copy; walk, mine and screenshot
   in a windowed copy). Mod installed and enabled in the game; server registered. Mod named Live
   Link.
+- 2026-12-21: no game was running in Jeff's Factorio, so none was loaded; `ping` answered "no answer
+  from the game to ping within 10000 ms". Step 5 built: standard builds, the opening book and the data
+  stage. Tested on copies of `default-5`: 30 tests on a hosted copy (14 new, the data stage over four
+  restarts); in a windowed copy the save's own character built a smelter pair from its inventory (8
+  plates in 20 s) and steam power filled with water and steam, with pictures. Live Link 0.2.0 copied
+  into the game's mods folder; the server's `.env` has the library and mods folders.

@@ -1,0 +1,15 @@
+{
+  "name": "burner-smelter",
+  "description": "Burner mining drills on ore, each dropping straight into a stone furnace below it: plates (or bricks from stone) with no belts. Refuel both by hand.",
+  "params": {
+    "ore": { "default": "iron-ore", "choices": ["iron-ore", "copper-ore", "stone"], "description": "The ore the drills stand on" },
+    "fuel": { "default": "coal", "choices": ["coal", "wood", "solid-fuel"], "description": "Fuel put into each drill and furnace" },
+    "count": { "default": 1, "description": "How many drill and furnace pairs, side by side" }
+  },
+  "site": { "entity": 0, "at": { "x": -0.5, "y": -0.5 }, "resource": "$ore" },
+  "entities": [
+    { "name": "burner-mining-drill", "position": { "x": 0, "y": 0 }, "direction": "south", "items": { "$fuel": 5 } },
+    { "name": "stone-furnace", "position": { "x": 0, "y": 2 }, "items": { "$fuel": 5 } }
+  ],
+  "repeat": { "count": "count", "step": { "x": 2, "y": 0 } }
+}

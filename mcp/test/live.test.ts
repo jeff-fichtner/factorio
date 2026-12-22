@@ -2,10 +2,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { after, before, describe, it } from "node:test";
 import { resolve } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { GameError, Link } from "../src/link.ts";
-import { startGame, type TestGame } from "./game.ts";
+import { connectServer, startGame, type TestGame } from "./game.ts";
 
 type Obj = { $object: string; $handle: number; [key: string]: unknown };
 
@@ -17,9 +15,9 @@ before(async () => {
   link = new Link(game.port);
 });
 
-after(() => {
+after(async () => {
   link?.close();
-  game?.stop();
+  await game?.stop();
 });
 
 const lua = (code: string, depth?: number) => link.request("lua", { code, depth });
@@ -28,7 +26,7 @@ describe("reading and changing anything", () => {
   it("answers a ping with the protocol and the tick", async () => {
     const answer = (await link.request("ping")) as { protocol: string; tick: number; version: string };
     assert.equal(answer.protocol, "LL1");
-    assert.equal(answer.version, "0.1.0");
+    assert.equal(answer.version, "0.2.0");
     assert.ok(answer.tick > 0);
   });
 
@@ -138,15 +136,10 @@ describe("acting as the player", () => {
 
 describe("the MCP server", () => {
   it("lists its tools and reaches the game through them", async () => {
-    const client = new Client({ name: "test", version: "0" });
-    await client.connect(new StdioClientTransport({
-      command: process.execPath,
-      args: [resolve(import.meta.dirname, "..", "src", "server.ts")],
-      env: { ...process.env, FACTORIO_LIVE_PORT: String(game.port), FACTORIO_SCRIPT_OUTPUT: game.scriptOutput, FACTORIO_INSTALL: game.install } as Record<string, string>,
-    }));
+    const { client } = await connectServer(game);
     try {
       const names = (await client.listTools()).tools.map((t) => t.name).sort();
-      assert.deepEqual(names, ["api", "build", "call", "cancel", "craft", "events", "get", "lua", "mine", "ping", "release", "screenshot", "set", "task", "unwatch", "walk_to", "watch"]);
+      assert.deepEqual(names, ["api", "book", "build", "build_status", "builds", "call", "cancel", "craft", "data_stage", "events", "fit_build", "get", "lua", "mine", "ping", "place_build", "release", "save_build", "screenshot", "set", "task", "unwatch", "walk_to", "watch"]);
       const ping = (await client.callTool({ name: "ping", arguments: {} })) as { content: { text: string }[] };
       assert.match(ping.content[0]!.text, /"protocol": "LL1"/);
       const doc = (await client.callTool({ name: "api", arguments: { query: "LuaPlayer.begin_crafting" } })) as { content: { text: string }[] };

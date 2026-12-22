@@ -9,6 +9,10 @@ export interface Config {
   scriptOutput: string;
   /** The game's install folder, which holds doc-html/runtime-api.json. */
   install: string;
+  /** The library: standard builds (builds/), the opening book (openings.json) and the records of play. */
+  library: string;
+  /** The game's mods folder, which holds the Live Link mod the data-stage changes are written into. */
+  mods: string;
 }
 
 function required(name: string): string {
@@ -31,5 +35,13 @@ export function loadConfig(): Config {
     throw new Error(`FACTORIO_INSTALL has no doc-html/runtime-api.json: ${install}`);
   }
   const scriptOutput = required("FACTORIO_SCRIPT_OUTPUT");
-  return { port, scriptOutput, install };
+  const library = required("FACTORIO_LIBRARY");
+  if (!existsSync(join(library, "builds"))) {
+    throw new Error(`FACTORIO_LIBRARY has no builds folder: ${library}`);
+  }
+  const mods = required("FACTORIO_MODS");
+  if (!existsSync(join(mods, "live-link", "info.json"))) {
+    throw new Error(`FACTORIO_MODS has no live-link mod folder: ${mods}`);
+  }
+  return { port, scriptOutput, install, library, mods };
 }

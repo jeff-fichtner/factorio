@@ -6,11 +6,15 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { ApiReference } from "./api.ts";
 import { loadConfig } from "./config.ts";
+import { DataStage } from "./data-stage.ts";
+import { cost, expand, Library, outcomes, rank, stepsDone, type LayoutEntity, type Point } from "./library.ts";
 import { Link } from "./link.ts";
 
 const config = loadConfig();
 const api = new ApiReference(config.install);
 const link = new Link(config.port);
+const library = new Library(config.library);
+const dataStage = new DataStage(config.mods);
 
 const server = new McpServer({ name: "factorio-live", version: "0.1.0" });
 
@@ -168,5 +172,233 @@ server.registerTool("cancel", {
   description: "Stops a walk or mine task.",
   inputSchema: { id: z.number().int() },
 }, async ({ id }) => text(await link.request("cancel", { task: id })));
+
+// Standard builds, the opening book and the data stage ---------------------------------------------
+
+const params = z.record(z.string(), z.union([z.string(), z.number()])).optional().describe("The build's parameters (see builds); the rest take their defaults");
+const where = {
+  near: position.optional().describe("Where to search from (default the player)"),
+  radius: z.number().positive().max(512).optional().describe("How far to search, in tiles (default 64)"),
+  anchor: z.object({ x: z.number().int(), y: z.number().int() }).optional().describe("Check this anchor only, instead of searching"),
+  rotation: z.number().int().min(0).max(3).optional().describe("Quarter turns clockwise; searched over all four unless given"),
+};
+
+interface Fit { found: boolean; anchor?: Point; rotation?: number; entities?: (LayoutEntity & { item?: string })[]; problems?: unknown[]; nearest?: unknown; tried?: number }
+
+async function fitBuild(args: { build: string; params?: Record<string, string | number>; player?: number; near?: unknown; radius?: number; anchor?: Point; rotation?: number }) {
+  const expanded = expand(library.build(args.build), args.params);
+  const fit = (await link.request("fit", {
+    player: args.player, entities: expanded.entities, site: expanded.site,
+    near: args.near, radius: args.radius, anchor: args.anchor, rotation: args.rotation,
+  }, 30_000)) as Fit;
+  return { fit, params: expanded.params };
+}
+
+server.registerTool("builds", {
+  description: "The standard builds in the library: what each makes, its parameters, where it may stand and its entities. With name, that build only.",
+  inputSchema: { name: z.string().optional() },
+}, async ({ name }) => text(name === undefined ? library.builds().map((b) => ({ name: b.name, description: b.description, params: b.params })) : library.build(name)));
+
+server.registerTool("save_build", {
+  description: "Adds a standard build to the library, read from the game: the entities in an area of the map, or a blueprint string. site and params are written as given (see builds for their form).",
+  inputSchema: {
+    name: z.string(),
+    description: z.string(),
+    area: z.object({ left_top: z.object({ x: z.number(), y: z.number() }), right_bottom: z.object({ x: z.number(), y: z.number() }) }).optional(),
+    blueprint: z.string().optional(),
+    site: z.object({ entity: z.number().int().optional(), at: z.object({ x: z.number(), y: z.number() }).optional(), resource: z.string().optional(), tile_layer: z.string().optional() }).optional(),
+    params: z.record(z.string(), z.object({ default: z.union([z.string(), z.number()]), choices: z.array(z.union([z.string(), z.number()])).optional(), description: z.string().optional() })).optional(),
+    replace: z.boolean().optional(),
+    player,
+  },
+}, async ({ name, description, area, blueprint, site, params, replace, player }) => {
+  if ((area === undefined) === (blueprint === undefined)) {
+    throw new Error("give either area or blueprint");
+  }
+  const { entities } = (await link.request("capture", { player, area, blueprint })) as { entities: LayoutEntity[] };
+  const def = { name, description, ...(params ? { params } : {}), ...(site ? { site } : {}), entities };
+  return text({ file: library.saveBuild(def, replace ?? false), build: def });
+});
+
+server.registerTool("fit_build", {
+  description: "Finds where a standard build fits: the nearest anchor and turn where every entity can be placed (drills wholly on their resource, a pump on water). Answers the entities as they would stand and what they cost a player. Changes nothing.",
+  inputSchema: { build: z.string(), params, player, ...where },
+}, async (args) => {
+  const { fit, params } = await fitBuild(args);
+  return text({ ...fit, params, cost: fit.found ? cost(fit.entities!) : undefined });
+});
+
+/** A player-mode build that stopped partway, with what it had built. */
+class PartlyBuilt extends Error {
+  readonly built: { name: string; position: Point }[];
+
+  constructor(built: { name: string; position: Point }[], message: string) {
+    super(message);
+    this.built = built;
+  }
+}
+
+/** Builds a layout as the player would: refuses up front if the inventory is short, then walks into reach of each entity and builds it. */
+async function placeAsPlayer(entities: (LayoutEntity & { item?: string })[], who: { player?: number; character?: { $handle: number } }, until: number): Promise<{ name: string; position: Point }[]> {
+  const actor = (await link.request("actor", { ...who, items: cost(entities) })) as { position: Point; build_distance: number; short: Record<string, number> };
+  if (Object.keys(actor.short).length > 0) {
+    throw new Error(`not enough in the inventory: short ${JSON.stringify(actor.short)}`);
+  }
+  const built: { name: string; position: Point }[] = [];
+  for (const e of entities) {
+    const here = ((await link.request("actor", who)) as { position: Point }).position;
+    if (Math.hypot(here.x - e.position.x, here.y - e.position.y) > actor.build_distance - 1) {
+      const { task } = (await link.request("walk_to", { ...who, position: e.position, radius: Math.max(4, actor.build_distance - 4) })) as { task: number };
+      const state = await waitFor(task, Math.max(0, until - Date.now()));
+      if (state.status !== "done") {
+        throw new PartlyBuilt(built, `the walk to ${e.name} at ${e.position.x},${e.position.y} ended ${state.status}: ${JSON.stringify(state.detail)}`);
+      }
+    }
+    try {
+      await link.request("build", { ...who, entity: e.name, position: e.position, direction: e.direction, items: e.items, recipe: e.recipe });
+    } catch (error) {
+      throw new PartlyBuilt(built, (error as Error).message);
+    }
+    built.push({ name: e.name, position: e.position });
+  }
+  return built;
+}
+
+server.registerTool("place_build", {
+  description: "Places a standard build where it fits (or at anchor) and records it in the book. mode: player builds it as the player would (walks into reach, uses items from the inventory, refuses up front if any are short); instant places it at once at no cost, fuel included; ghost places ghosts. opening and step tag it as a step of an opening.",
+  inputSchema: {
+    build: z.string(), params, player, character, ...where,
+    mode: z.enum(["player", "instant", "ghost"]),
+    opening: z.string().optional(), step: z.number().int().min(0).optional(),
+    wait: z.number().int().min(1).max(1800).optional().describe("Seconds a player-mode build may take (default 300)"),
+  },
+}, async (args) => {
+  if ((args.opening === undefined) !== (args.step === undefined)) {
+    throw new Error("opening and step are given together");
+  }
+  const { fit, params } = await fitBuild(args);
+  if (!fit.found) {
+    throw new Error(`${args.build} does not fit: ${JSON.stringify(fit.problems ?? fit.nearest ?? { tried: fit.tried })}`);
+  }
+  const situation = (await link.request("situation", { player: args.player })) as { seed: number; surface: string; tick: number };
+  const id = Library.newId();
+  const record = (entities: { name: string; position: Point }[], stopped?: string) => library.record({
+    kind: "build", id, at: new Date().toISOString(), seed: situation.seed, surface: situation.surface, tick: situation.tick,
+    build: args.build, params, mode: args.mode, anchor: fit.anchor!, rotation: fit.rotation!, entities, situation,
+    ...(args.opening !== undefined ? { opening: args.opening, step: args.step } : {}),
+    ...(stopped !== undefined ? { stopped } : {}),
+  });
+  if (args.mode !== "player") {
+    await link.request("place", { player: args.player, mode: args.mode, entities: fit.entities });
+    const placed = fit.entities!.map((e) => ({ name: e.name, position: e.position }));
+    record(placed);
+    return text({ record: id, anchor: fit.anchor, rotation: fit.rotation, placed });
+  }
+  try {
+    const built = await placeAsPlayer(fit.entities!, { player: args.player, character: args.character }, Date.now() + (args.wait ?? 300) * 1000);
+    record(built);
+    return text({ record: id, anchor: fit.anchor, rotation: fit.rotation, placed: built });
+  } catch (error) {
+    if (error instanceof PartlyBuilt && error.built.length > 0) {
+      record(error.built, error.message);
+      throw new Error(`stopped after ${error.built.length} of ${fit.entities!.length} (recorded as ${id}): ${error.message}`);
+    }
+    throw error;
+  }
+});
+
+server.registerTool("build_status", {
+  description: "How a placed build is doing: each entity's status, what it has made and the rate since it was placed. record: true adds this to the book as the build's outcome.",
+  inputSchema: { id: z.string().describe("The record id place_build answered"), record: z.boolean().optional() },
+}, async ({ id, record }) => {
+  const placed = library.records().find((r) => r.kind === "build" && r.id === id);
+  if (placed === undefined || placed.kind !== "build") {
+    throw new Error(`no build recorded as ${id}`);
+  }
+  const answer = (await link.request("status", { surface: placed.surface, entities: placed.entities })) as { tick: number; entities: { name: string; status?: string; gone?: boolean; products_finished?: number }[] };
+  const statuses: Record<string, number> = {};
+  let products = 0;
+  for (const e of answer.entities) {
+    const status = e.gone ? "gone" : (e.status ?? "none");
+    statuses[status] = (statuses[status] ?? 0) + 1;
+    products += e.products_finished ?? 0;
+  }
+  const minutes = (answer.tick - placed.tick) / 3600;
+  const outcome = {
+    kind: "outcome" as const, id, at: new Date().toISOString(), tick: answer.tick, minutes,
+    entities: answer.entities.length, working: (statuses["working"] ?? 0) + (statuses["normal"] ?? 0), statuses,
+    products_finished: products, per_minute: minutes > 0 ? products / minutes : 0,
+  };
+  if (record) {
+    library.record(outcome);
+  }
+  return text({ ...outcome, build: placed.build, params: placed.params, each: answer.entities });
+});
+
+server.registerTool("book", {
+  description: "The opening book. list: every opening, best first (finished in the fewest ticks on some map), with how each standard build has turned out. next: in this game, the opening under way (else the best one, or the one named) and its first step not yet done; a research step seen done is recorded.",
+  inputSchema: { action: z.enum(["list", "next"]), opening: z.string().optional(), player },
+}, async ({ action, opening, player }) => {
+  const records = library.records();
+  const ranked = rank(library.openings(), records);
+  if (action === "list") {
+    return text({ openings: ranked, builds: outcomes(records) });
+  }
+  const research = ranked.flatMap((o) => o.steps.flatMap((s) => (s.research ? [s.research] : [])));
+  const situation = (await link.request("situation", { player, technologies: [...new Set(research)] })) as { seed: number; tick: number; technologies: Record<string, boolean> };
+  let chosen = opening === undefined ? undefined : ranked.find((o) => o.name === opening);
+  if (opening !== undefined && chosen === undefined) {
+    throw new Error(`no opening named ${opening}`);
+  }
+  chosen ??= ranked.find((o) => {
+    const done = stepsDone(records, o.name, situation.seed).size;
+    return done > 0 && done < o.steps.length;
+  }) ?? ranked[0];
+  if (chosen === undefined) {
+    throw new Error("the book has no openings");
+  }
+  const done = stepsDone(records, chosen.name, situation.seed);
+  for (const [i, step] of chosen.steps.entries()) {
+    if (done.has(i)) {
+      continue;
+    }
+    if (step.research !== undefined && situation.technologies[step.research]) {
+      library.record({ kind: "step", at: new Date().toISOString(), seed: situation.seed, tick: situation.tick, opening: chosen.name, step: i, research: step.research });
+      continue;
+    }
+    return text({ opening: chosen.name, goal: chosen.goal, step: i, of: chosen.steps.length, next: step });
+  }
+  return text({ opening: chosen.name, goal: chosen.goal, finished: true, of: chosen.steps.length });
+});
+
+server.registerTool("data_stage", {
+  description: "Changes to the game's prototypes (the data stage): Lua run with data.raw when the game starts, after every mod. They take effect only when the game is started again; a change that fails stops the start with its name. list shows those written and those in force in the running game.",
+  inputSchema: {
+    action: z.enum(["list", "set", "remove"]),
+    name: z.string().optional().describe("The change's name (set adds it or replaces it in place)"),
+    code: z.string().optional().describe('Lua, e.g. data.raw["recipe"]["iron-gear-wheel"].energy_required = 0.25'),
+  },
+}, async ({ action, name, code }) => {
+  if (action === "set") {
+    if (name === undefined || code === undefined) {
+      throw new Error("set needs name and code");
+    }
+    return text({ written: dataStage.set({ name, code }), takes_effect: "when the game is started again" });
+  }
+  if (action === "remove") {
+    if (name === undefined) {
+      throw new Error("remove needs name");
+    }
+    return text({ written: dataStage.remove(name), takes_effect: "when the game is started again" });
+  }
+  let inForce: unknown;
+  try {
+    // The game writes an empty Lua table as {}: an empty list reads as an object.
+    inForce = Object.values(((await link.request("ping")) as { data_changes: string[] | Record<string, string> }).data_changes);
+  } catch (error) {
+    inForce = `unknown: ${(error as Error).message}`;
+  }
+  return text({ written: dataStage.list(), in_force: inForce });
+});
 
 await server.connect(new StdioServerTransport());

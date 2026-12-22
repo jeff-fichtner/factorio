@@ -1,0 +1,14 @@
+{
+  "name": "steam-power",
+  "description": "An offshore pump on the shore feeding a boiler, which feeds two steam engines in a line: 1.8 MW. The boiler burns fuel; wire the engines to the factory with poles.",
+  "params": {
+    "fuel": { "default": "coal", "choices": ["coal", "wood", "solid-fuel"], "description": "Fuel put into the boiler" }
+  },
+  "site": { "entity": 0, "at": { "x": -1, "y": 0 }, "tile_layer": "water_tile" },
+  "entities": [
+    { "name": "offshore-pump", "position": { "x": -1.5, "y": 0.5 }, "direction": "west" },
+    { "name": "boiler", "position": { "x": 0.5, "y": 0 }, "direction": "north", "items": { "$fuel": 5 } },
+    { "name": "steam-engine", "position": { "x": 0.5, "y": -3.5 }, "direction": "north" },
+    { "name": "steam-engine", "position": { "x": 0.5, "y": -8.5 }, "direction": "north" }
+  ]
+}

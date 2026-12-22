@@ -1,0 +1,16 @@
+{
+  "openings": [
+    {
+      "name": "burner-start",
+      "goal": "From a fresh start to electricity and the first research, with burner drills feeding furnaces",
+      "steps": [
+        { "build": "burner-coal-pair", "why": "Fuel for everything after it" },
+        { "build": "burner-smelter", "params": { "ore": "iron-ore", "count": 2 }, "why": "Iron plates: most early recipes" },
+        { "build": "burner-smelter", "params": { "ore": "copper-ore", "count": 1 }, "why": "Copper plates: circuits and red science" },
+        { "build": "burner-smelter", "params": { "ore": "stone", "count": 1 }, "why": "Bricks and furnaces" },
+        { "build": "steam-power", "why": "Electricity for labs and assemblers" },
+        { "research": "automation", "why": "Assemblers: science made without hand-crafting" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "burner-coal-pair",
+  "description": "Two burner mining drills on coal, facing each other, so each feeds the other: coal mined with no refuelling, but none comes out. Start it with a little coal; it is the first source of fuel for the rest.",
+  "site": { "entity": 0, "at": { "x": -0.5, "y": -0.5 }, "resource": "coal" },
+  "entities": [
+    { "name": "burner-mining-drill", "position": { "x": 0, "y": 0 }, "direction": "east", "items": { "coal": 2 } },
+    { "name": "burner-mining-drill", "position": { "x": 2, "y": 0 }, "direction": "west", "items": { "coal": 2 } }
+  ]
+}

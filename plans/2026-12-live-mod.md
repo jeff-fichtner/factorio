@@ -1,0 +1,107 @@
+# A live mod: everything a mod can do in Factorio
+
+Handed over on 2026-12-18 from the Satisfactory project (`../satisfactory`). Rewritten on
+2026-12-21: the handover had read "kick off factorio in the same way we kicked off astroneer" as
+"do the same task as Astroneer" (a guide). Jeff meant only the kickoff: a folder and a session. The
+work itself follows Satisfactory.
+
+## What Jeff asked for
+"look at what satisfactory did. it's control everything in the game. and then we'll pull it back to
+only expose parts of the game ... it's "do everything a mod could possibly do"" (2026-12-21).
+
+## The Satisfactory reference
+- `../satisfactory/mods/live-mod-checklist.md`: the live mod "should let an agent see and do
+  anything a player can, and set every variable the game has. It has no opinions: what Claude may
+  do in a given run is decided by how it is used, never by what the mod refuses."
+- `../satisfactory/decisions.md`, "The shape of the AI's play" (2026-12-13): three layers. (1) The
+  live mod reaches the whole game, every public part of it through a tool, called directly and
+  reliably. (2) Clean standard builds made from those tools. (3) An opening book of builds that
+  worked. The other rows there are the kind of rule that later narrows what the AI may do in a run.
+
+## The goal
+A mod in the game and a connection Claude Code uses (an MCP server), together reaching everything
+a mod can: read anything, change anything, act as the player, and take pictures of the game. The
+mod refuses nothing. What Claude may do in a run is decided by how it is used, and later narrowed
+to the parts Jeff wants exposed.
+
+Why Factorio makes this easier than Satisfactory: mods are the game's own Lua scripting, and the
+whole runtime API ships with the game as `doc-html\runtime-api.json` (classes, methods,
+attributes, events, defines; 2.1.25, API version 6). The reach can be generated from that file
+rather than written tool by tool.
+
+## Steps
+1. The link into Jeff's own game: the mod (`mods/live-link`) and the MCP server (`mcp/`,
+   registered with Claude Code as `factorio-live`). Done 2026-12-21: installed in the game's mods
+   folder and enabled. Left: the Steam launch option `--enable-lua-udp 34210`.
+2. Read and change anything: `lua`, `get`, `set`, `call` with handles to game objects, events,
+   and `api`, which searches `runtime-api.json`. Done 2026-12-21.
+3. Pictures of the game: `screenshot`. Done 2026-12-21.
+4. Player actions: `walk_to` (the game's pathfinder), `mine`, `craft`, `build` (from the
+   inventory, or a ghost), research through `call`. Done 2026-12-21.
+5. Next: what Satisfactory's three layers add on top. Standard builds made from these tools, then
+   an opening book; and the data stage (changing prototypes, which needs a restart).
+
+## The guide, once built on top
+Decided by Jeff on 2026-12-21: a guide follows science, then safety, then the rocket.
+1. Science: keep the current research supplied; each step is what to set up so its packs get made.
+2. Safety: once science flows, defence against biters.
+3. Rocket: the next research on the way to the rocket.
+
+What Jeff asked of the Satisfactory guide still applies to one here: "do this right now" at a
+glance, actionable, amounts counted by the game, private to Jeff, and each task with its bigger
+goal and where things are. Jeff's view (2026-12-18): a guide that needs no AI runs inside the game
+as a mod, with its judgment in a data file.
+
+## What is known
+Checked on this machine:
+- Installed version 2.1.25 (Steam), base game only: no Space Age, Quality or Elevated Rails.
+  No mods: `mod-list.json` lists only `base`.
+- Saves: 13, from 2024-11 to 2026-10-28. Steam Cloud syncs the save folder. The newest,
+  `default-5`, is 23 minutes into a game: 3 researches done, burner drills, no research running,
+  130 biter nests known, the nearest about 200 tiles from the player, evolution about 1%.
+- The game runs from its own data folder under `out/sandbox` (`--config` with a `config.ini`
+  naming the write-data path), headless, without touching `%APPDATA%\Factorio`. In it:
+  `--dump-data` writes every prototype; `--benchmark <save>` loads a copy of a save with our mods
+  and runs it for a few ticks; `--start-server` hosts a copy bound to `127.0.0.1`.
+- Two links from a program into a running game, both tested on 2026-12-21 against a local server
+  on a copy of `default-5`:
+  - UDP through a mod (`--enable-lua-udp <port>`, `helpers.recv_udp`, `helpers.send_udp`,
+    `on_udp_packet_received`). A script read the game, queued a research and placed a building
+    ghost. Needs no server, so it should work in single player; not yet tried there.
+  - RCON (`--rcon-port`, `--rcon-password`): needs the game hosted as a server, and `/sc`
+    commands turn off achievements for that save.
+- A save's map is binary. The reliable reader is the game itself, loading a copy with a mod.
+- Achievements: a game with mods keeps its own achievement list in the game; they are not
+  recorded on Steam (the game's changelog).
+- Where a guide could show: the objectives window, top left (`LuaGui.goal`,
+  `LuaPlayer.set_goal_description`), private to each player, can hold item icons with counts.
+  Also custom alerts, map pins, flying text and a shortcut-bar button. There is no anchor on the
+  research screen.
+- Mod portal (2026-12-18): 7,917 mods have a 2.1 release. Nothing popular already does the
+  guide. Small new ones that try: Fac Tracker (open source), Atmos Factory Roadmap, Quest Book.
+  Worth having for themselves: Helmod or Factory Planner, Rate Calculator, Recipe Book, Bottleneck
+  Lite. `mcp-advisor` exposes read-only game state over RCON for an MCP bridge.
+
+The throwaway reader and drive-test mods and the test client are in `out/`, not in git.
+
+## Open questions
+1. Whether Space Age comes into it later.
+
+## Found while building
+- The game updated itself to 2.1.28 between 2026-12-18 and 2026-12-21; everything was tested on
+  2.1.28.
+- Steam restarts a windowed game started outside it, dropping its arguments, unless
+  `SteamAppId=427520` is set. A headless one starts as it is.
+- Hosted, a single-player save's player is offline and has no character on the map; the tests
+  drive a character made for them. In a game with a window, the player's mouse moves the selection
+  while a script mines, so mining never relies on what is selected.
+- Mining takes what is on top: ore under a building is refused by handle, and a position means
+  what a player clicking there would mine.
+
+## Log
+- 2026-12-18: folder made; handed over as a guide plan.
+- 2026-12-21: first steps done (API, mod portal, data dump, save read); both links into a running
+  game tested. Rewritten from a guide plan to a live mod on Jeff's word.
+- 2026-12-21: steps 1 to 4 built and tested (16 tests on a hosted copy; walk, mine and screenshot
+  in a windowed copy). Mod installed and enabled in the game; server registered. Mod named Live
+  Link.

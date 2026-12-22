@@ -1,0 +1,9 @@
+{
+  "name": "live-link",
+  "version": "0.1.0",
+  "title": "Live Link",
+  "author": "Jeff Fichtner",
+  "factorio_version": "2.1",
+  "description": "Lets a program on this computer read and change the running game over a local UDP port. Start the game with --enable-lua-udp <port>.",
+  "dependencies": ["base"]
+}

@@ -29,6 +29,8 @@ let nextSave = 0;
 const KIT: Items = { "gun-turret": 14, "firearm-magazine": 300 };
 /** Once medium biters come. */
 const LATE_KIT: Items = { "gun-turret": 20, "firearm-magazine": 400 };
+/** For a nest at the wall, near enough to fetch more from home. */
+const SMALL_KIT: Items = { "gun-turret": 9, "firearm-magazine": 160 };
 
 const p = new Player();
 await p.begin(SPEED, 100_000);
@@ -39,6 +41,7 @@ let told = "";
 /** Seconds of the game the last tour took. */
 let toured = 0;
 let lastSweep = -Infinity;
+let lastRaid = -Infinity;
 let sweeping: Point[] = [];
 let saidKit = -Infinity;
 
@@ -208,6 +211,9 @@ async function launch(): Promise<boolean> {
 }
 let rocketParts = 0;
 
+/** How many turrets of the factory have next to nothing to fire. */
+const emptyTurrets = () => [...p.standing.values()].filter((e) => e.name === "gun-turret" && near(e) && Object.values(e.holds ?? {}).reduce((sum, n) => sum + n, 0) < 3).length;
+
 async function step(): Promise<boolean> {
   // A wait or a fight that was cut short leaves the game at another speed.
   await p.speed(SPEED);
@@ -223,6 +229,10 @@ async function step(): Promise<boolean> {
   if (done.has("gun-turret")) {
     await arm();
   }
+  // With turrets empty and hardly a plate to fill them, plates go into rounds and into nothing else.
+  await f.look();
+  const plates = f.stock(await p.inventory())["iron-plate"] ?? 0;
+  f.fuelOnly = done.has("chemical-science-pack") && plates < 1500 && emptyTurrets() > 3;
   const { short } = await f.tour();
   toured = Math.round((f.tick - began + (await p.check()).tick - began) / 60);
   await f.look();
@@ -240,8 +250,7 @@ async function step(): Promise<boolean> {
   }
   let lacking: Items = {};
   const all = [...p.standing.values()];
-  const turrets = all.filter((e) => e.name === "gun-turret" && near(e));
-  const empty = turrets.filter((e) => Object.values(e.holds ?? {}).reduce((sum, n) => sum + n, 0) < 3).length;
+  const empty = emptyTurrets();
   if (empty > 0) {
     // A turret without rounds comes before anything else is built.
     lacking = await rounds(Math.min(100, 10 * empty));
@@ -257,6 +266,21 @@ async function step(): Promise<boolean> {
   const broken = stage?.plan !== undefined && /^(power|coal|boiler|iron|copper)/.test(stage.name) && !/again/.test(stage.name) && upTo.slice(upTo.indexOf(stage) + 1).some((s) => s.plan !== undefined && s.plan.some((e) => e.after === undefined && e.change !== true) && isDone(s));
   // A kit is a thousand plates: it goes out from plenty, not from what repairs need.
   const plenty = !done.has("chemical-science-pack") || (f.stock(await p.inventory())["iron-plate"] ?? 0) > 6000;
+  if (!forRounds && !plenty && !broken && f.tick - lastRaid > 20 * 3600) {
+    // A nest at the wall sends more than the wall can take, so it is worth a small kit even then.
+    const close = (await nests()).filter((n) => n.x > -110 && n.x < 165 && n.y > -80 && n.y < 145);
+    if (close.length > 0) {
+      const kit = await sweep(close, SMALL_KIT);
+      if (Object.keys(kit).length === 0) {
+        lastRaid = f.tick;
+        return false;
+      }
+      if (f.tick - saidKit > 10 * 3600) {
+        say(`${close.length} nests at the wall, the kit lacks ${JSON.stringify(kit)}`);
+        saidKit = f.tick;
+      }
+    }
+  }
   if (!forRounds && plenty && sweeping.length > 0 && (!broken || f.tick - lastSweep > 60 * 3600)) {
     // What the kit lacks may wait for what a stage repairs, so building goes on beside it.
     const kit = await sweep(sweeping, done.has("chemical-science-pack") ? LATE_KIT : KIT);

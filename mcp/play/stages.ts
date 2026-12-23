@@ -1,6 +1,6 @@
 import {
   beltEast, beltNorth, beltSouth, beltWest, blueLine, boiler, cellPlan, circuitLine, circuitPlan, coalBelt, coalChest, coalDrills, coalLine, copperEast, copperLine, copperAgain, copperWest, faster, ironAgain, ironEdge, ironRim, ironStrip, ironEast, ironWest, labPoles, labs, magazines, moreCoal, piercing,
-  powerLine, powerTurrets, radars, rawStone, reserve, southLine, steelLine, steelPlan, stoneAgain, stoneField, turretsEast, turretsNorth, turretsSouth, turretsWest, turretsWestInner, water, westLine, yardTurrets,
+  powerLine, powerTurrets, radars, rawStone, reserve, southLine, steelLine, steelPlan, stoneAgain, stoneField, turretsEast, turretsNorth, turretsSouth, turretsWest, water, westLine, yardTurrets,
 } from "./layout.ts";
 import * as oil from "./oil.ts";
 import type { Items, Plan, Point } from "./player.ts";
@@ -68,7 +68,6 @@ export const stages: Stage[] = [
   ...spread("south turrets", turretsSouth),
   { name: "east belt", plan: beltEast },
   ...spread("east turrets", turretsEast),
-  ...spread("inner west turrets", turretsWestInner),
   ...spread("more north turrets", turretsNorth.slice(7)),
   { name: "first steel", plan: [...steelLine, ...[0, 1, 2, 3, 4].flatMap((col) => steelPlan(col, 0, "stone-furnace"))] },
   { name: "iron west", plan: ironWest.plans.flat() },

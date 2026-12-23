@@ -279,8 +279,6 @@ const turret = (x: number, y: number, side: "north" | "west" | "south" | "east")
 };
 export const turretsNorth: Plan[][] = [32, 4, -24, -52, 18, -10, -38].flatMap((x) => [[4, 6, 8], [0, 2, 10, 12]].map((ds) => ds.flatMap((d) => turret(x + d, -28, "north")))).sort((a, b) => b.length - a.length).reverse();
 export const turretsWest: Plan[][] = [-14, 22, 58, 4, 40, 76].map((y) => [0, 2, 4, 6].flatMap((d) => turret(-63, y + d, "west")));
-/** A second line on the other side of the western belt: the nests nearest the factory are there. */
-export const turretsWestInner: Plan[][] = [22, 4, 58, -14].map((y) => [0, 2, 4, 6].flatMap((d) => turret(-58, y + d, "east")));
 export const turretsSouth: Plan[][] = [98, 54, 10, -34, 76, 32, -12, -56].map((x) => [0, 2, 4].flatMap((d) => turret(x + d, 93, "south")));
 export const turretsEast: Plan[][] = [54, 80, 67].map((y) => [0, 2, 4, 6].flatMap((d) => turret(116, y + d, "east")));
 

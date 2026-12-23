@@ -250,7 +250,7 @@ export async function trip(p: Player, f: Factory): Promise<void> {
   await outfit(p, f);
   const stands = [...p.standing.values()].some((e) => e.name === "electric-mining-drill" && here(e));
   if (stands) {
-    await f.fetch({ coal: 1500, "solid-fuel": 300, "gun-turret": 4, "firearm-magazine": 150, "copper-plate": 150, "steel-plate": 60, "stone-brick": 100, stone: 10, pipe: 20, "electronic-circuit": 40 });
+    await f.fetch({ coal: 1500, "solid-fuel": 300, "gun-turret": 4, "firearm-magazine": 150, "copper-plate": 150, "steel-plate": 60, "stone-brick": 100, stone: 10, pipe: 20, "electronic-circuit": 40, "copper-cable": 40 });
     const coal = await p.have("coal");
     if (coal < COAL) {
       // Each piece of it is some fourteen plates: worth digging by hand when the stores hold none.

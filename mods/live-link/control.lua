@@ -1040,7 +1040,7 @@ OPS.task = function(request)
   if task == nil then
     error("no task " .. tostring(request.task))
   end
-  return { id = task.id, kind = task.kind, status = task.status, detail = describe(task.detail, 2) }
+  return { id = task.id, kind = task.kind, status = task.status, seconds = math.floor(((task.finished_tick or game.tick) - task.started_tick) / 60), detail = describe(task.detail, 2) }
 end
 
 OPS.cancel = function(request)

@@ -27,6 +27,8 @@ if (!existsSync(SAFE)) {
 let nextSave = 0;
 /** What is taken to nests that settled since: they are few and young. */
 const KIT: Items = { "gun-turret": 14, "firearm-magazine": 300 };
+/** Once medium biters come. */
+const LATE_KIT: Items = { "gun-turret": 20, "firearm-magazine": 400 };
 
 const p = new Player();
 await p.begin(SPEED, 100_000);
@@ -204,6 +206,8 @@ async function step(): Promise<boolean> {
   f.wanted = group.wanted;
   f.ahead = at === -1 ? [] : research[at + 1]?.wanted ?? [];
   f.extra = add({ ...ordered }, group.extra ?? {});
+  // A round through the whole factory takes a quarter of an hour, so each visit brings more than that.
+  f.horizon = done.has("chemical-science-pack") ? 2400 : 1200;
   const began = (await p.check()).tick;
   const { short } = await f.tour();
   toured = Math.round((f.tick - began + (await p.check()).tick - began) / 60);
@@ -225,14 +229,16 @@ async function step(): Promise<boolean> {
     // A turret without rounds comes before anything else is built.
     lacking = await rounds(Math.min(100, 10 * empty));
   }
-  if (Object.keys(lacking).length === 0 && f.tick - lastSweep > 15 * 3600 && done.has("gun-turret") && stages.filter((s) => s.nests !== undefined).every((s) => isDone(s))) {
+  if (Object.keys(lacking).length === 0 && f.tick - lastSweep > (done.has("physical-projectile-damage-4") ? 45 : 15) * 3600 && done.has("gun-turret") && stages.filter((s) => s.nests !== undefined).every((s) => isDone(s))) {
     sweeping = await nests();
     lastSweep = f.tick;
   }
   const forRounds = Object.keys(lacking).length > 0;
-  if (!forRounds && sweeping.length > 0) {
+  // Something that stood and is gone comes before any nest: it may be the pole that everything hangs on.
+  const broken = stage?.plan !== undefined && upTo.slice(upTo.indexOf(stage) + 1).some((s) => s.plan !== undefined && s.plan.some((e) => e.after === undefined && e.change !== true) && isDone(s));
+  if (!forRounds && sweeping.length > 0 && (!broken || f.tick - lastSweep > 60 * 3600)) {
     // What the kit lacks may wait for what a stage repairs, so building goes on beside it.
-    const kit = await sweep(sweeping, KIT);
+    const kit = await sweep(sweeping, done.has("chemical-science-pack") ? LATE_KIT : KIT);
     if (Object.keys(kit).length === 0) {
       sweeping = [];
       lastSweep = f.tick - 10 * 3600;

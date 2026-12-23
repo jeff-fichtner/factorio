@@ -14,7 +14,7 @@ export interface Entity { $handle: number; name: string; type: string; x: number
 export interface Plan { name: string; x: number; y: number; direction?: number; recipe?: string; type?: string; role?: string; filters?: string[]; /** What it is given as it is built, of what is at hand. */ items?: Items; /** The recipe is set on what stands there already, too. */ change?: boolean; /** The row of drills it stands in: wanted until the ore of that row is spent. */ row?: string; /** The row it takes over from, once that is spent. */ after?: string }
 /** A row of drills by the ore they dig, the drill that digs what they leave between them, and the chest that takes over what the row's own holds. */
 export interface Row { drills: Plan[]; next: Plan; store: Plan }
-interface Task { status: string; detail?: unknown }
+interface Task { status: string; /** Of the game's time, since it began. */ seconds?: number; detail?: unknown }
 
 function settings(): Record<string, string> {
   const lines = readFileSync(join(import.meta.dirname, "..", settingsFile()), "utf8").split(/\r?\n/);
@@ -142,14 +142,15 @@ export class Player {
     return list;
   }
 
-  async task(id: number, seconds = 60): Promise<Task> {
-    const until = Date.now() + seconds * 1000;
+  async task(id: number, seconds = 240): Promise<Task> {
+    const until = Date.now() + 600_000;
     for (;;) {
       const state = await this.op<Task>("task", { task: id });
       if (state.status !== "running") {
         return state;
       }
-      if (Date.now() > until) {
+      // The game's time is what a thing may take, whatever speed it runs at; the clock on the wall is for a game that stands still.
+      if (state.seconds! > seconds || Date.now() > until) {
         await this.op("cancel", { task: id });
         return { status: "timed out", detail: state };
       }
@@ -165,7 +166,7 @@ export class Player {
     let result: Task = { status: "none" };
     for (const radius of [within - 0.5, within - 0.5, Math.max(1, within - 3)]) {
       const { task } = await this.op<{ task: number }>("walk_to", { position: to, radius });
-      result = await this.task(task, 90);
+      result = await this.task(task);
       this.position = (await this.op<{ position: Point }>("actor")).position;
       if (far(this.position, to) <= within) {
         return;
@@ -177,7 +178,7 @@ export class Player {
       const angle = Math.random() * 2 * Math.PI;
       const aside = { x: this.position.x + 5 * Math.cos(angle), y: this.position.y + 5 * Math.sin(angle) };
       const step = await this.op<{ task: number }>("walk_to", { position: aside, radius: 2 });
-      await this.task(step.task, 20);
+      await this.task(step.task, 30);
     }
     if (mayTakeDown && (await this.escape(to, within))) {
       return;
@@ -196,7 +197,7 @@ export class Player {
     }
     try {
       const { task } = await this.op<{ task: number }>("fight", { position: nearest_enemy.position, radius: 18, stop_health: 60 });
-      const end = await this.task(task, 20);
+      const end = await this.task(task, 300);
       console.log(`  fought ${nearest_enemy.name} at ${Math.round(nearest_enemy.position.x)},${Math.round(nearest_enemy.position.y)}: ${end.status} ${JSON.stringify(end.detail)}`);
     } catch (error) {
       console.log("  no fight:", (error as Error).message);
@@ -265,7 +266,7 @@ export class Player {
       try {
         await this.go(source.position, source.within);
         const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: source.$handle }, ...(source.resource ? { count: want - held } : {}) });
-        const state = await this.task(task);
+        const state = await this.task(task, source.resource ? 1800 : 60);
         if (state.status !== "done") {
           problems.push(JSON.stringify(state));
           skip.push(source.key);
@@ -315,7 +316,7 @@ export class Player {
         return { status: "done", detail: "the time passed" };
       }
       const { task } = await this.op<{ task: number }>("wait", { seconds: left, speed, until, stop_when_attacked: !this.hunting });
-      const end = await this.task(task, 3600);
+      const end = await this.task(task, left + 60);
       if (end.status !== "stopped") {
         return end;
       }
@@ -339,7 +340,11 @@ export class Player {
     }
     for (const e of this.inTheWay(plan)) {
       if (e.name === "iron-chest" && plan.after !== undefined) {
-        await this.empty(e, this.rows.get(plan.after)!.store);
+        const { store } = this.rows.get(plan.after)!;
+        if (this.standing.get(at(store)) === undefined) {
+          await this.build(store);
+        }
+        await this.empty(e, store);
       }
       await this.mineEntity(e);
     }

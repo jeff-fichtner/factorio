@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { add, clock, far, Player, type Entity, type Items, type Plan } from "./player.ts";
+import { add, clock, far, Player, type Entity, type Items, type Plan, at } from "./player.ts";
 
 /** The factory as a whole: what is still needed for the rocket, and the hauling that keeps every machine fed for it. */
 
@@ -62,10 +62,20 @@ export function researchable(left: string[], done: Set<string>): string[] {
 /** Whether something stands where the factory is, and not left at a far nest. */
 export const near = (e: { x: number; y: number }): boolean => e.x > -130 && e.x < 180 && e.y > -90 && e.y < 310;
 
+/** What gets productivity modules, in the order of the ore they save, and how many each takes. */
+const FITTED = ["lab", "production-science-pack", "utility-science-pack", "chemical-science-pack", "rocket-part", "electronic-circuit", "advanced-circuit", "processing-unit", "low-density-structure", "engine-unit"];
+const MODULE = "productivity-module";
+const fits = (e: Entity): number => {
+  const slots = { lab: 2, "assembling-machine-2": 2, "rocket-silo": 4 }[e.name] ?? 0;
+  return FITTED.includes(e.name === "lab" ? "lab" : e.name === "rocket-silo" ? "rocket-part" : e.recipe ?? "") ? slots : 0;
+};
+
 export class Factory {
   readonly p: Player;
   /** Seconds of work a machine is given at a visit. */
   horizon = 1200;
+  /** Where modules are in already, by place: a machine that is also fed modules does not show it. */
+  fitted = new Set<string>();
   /** What the character keeps for building, never handed out. */
   keep: Items = {};
   /** What is to be made besides the science still needed. */
@@ -270,7 +280,9 @@ export class Factory {
     await this.#restart(held);
 
     // What is still to be made, from the end back.
-    const goal: Items = { ...this.extra };
+    const unfitted = done.has(MODULE) ? this.#unfitted() : [];
+    const extra = add({ ...this.extra }, { [MODULE]: unfitted.reduce((n, e) => n + fits(e), 0) });
+    const goal: Items = { ...extra };
     for (const name of study.left) {
       const t = technologies[name]!;
       const part = name === study.current ? 1 - study.progress : 1;
@@ -320,7 +332,7 @@ export class Factory {
       const yields = recipe.out[product]!;
       const loose = this.#stored(product, stations) + (held[product] ?? 0);
       // Science is made as fast as it goes; of all else what is ordered, and enough ahead for what uses it.
-      const enough = product.endsWith("-science-pack") ? Infinity : (this.extra[product] ?? 0) + (using[product] ?? 0) * 2.5;
+      const enough = product.endsWith("-science-pack") ? Infinity : (extra[product] ?? 0) + (using[product] ?? 0) * 2.5;
       // What lies inside other machines counts as stock but cannot be had: what is asked for now is made in any case.
       const asked = Math.max(0, ((using[product] ?? 0) - loose) / yields);
       const runs = Math.min(Math.max(remaining[name] ?? 0, asked), Math.max(0, (enough - loose) / yields));
@@ -328,6 +340,10 @@ export class Factory {
         const speed = SPEED[s.machine.name] ?? 1;
         const can = (this.horizon * speed) / recipe.time;
         const give = Math.min(can, Math.ceil(runs / group.length));
+        // What comes by pipe is nobody's errand, but its maker has to be fed for it.
+        for (const fluid of recipe.fluids ?? []) {
+          using[fluid] = (using[fluid] ?? 0) + (recipe.in[fluid] ?? 0) * give;
+        }
         for (const { chest, items } of s.inputs) {
           const slots = items.reduce((n, i) => n + Math.ceil(((recipe.in[i] ?? 0) * give) / stackOf(i)), 0);
           const fit = slots > 28 ? 28 / slots : 1;
@@ -377,6 +393,7 @@ export class Factory {
     const { short, delivered } = await this.haul(needs, stations, held);
     await p.settle();
     await this.#unload();
+    await this.#fit(unfitted);
     await this.#mend();
     return { short, delivered };
   }
@@ -397,6 +414,33 @@ export class Factory {
         left -= put[item] ?? 0;
         e.holds![item] = (e.holds![item] ?? 0) + (put[item] ?? 0);
       }
+    }
+  }
+
+  #unfitted(): Entity[] {
+    const rank = (e: Entity) => FITTED.indexOf(e.name === "lab" ? "lab" : e.name === "rocket-silo" ? "rocket-part" : e.recipe!);
+    return this.#all.filter((e) => fits(e) > 0 && !this.fitted.has(at(e)) && (e.recipe === "production-science-pack" || (e.holds?.[MODULE] ?? 0) < fits(e))).sort((a, b) => rank(a) - rank(b));
+  }
+
+  /** Puts modules into the machines that save most ore by them, as many as lie about. */
+  async #fit(unfitted: Entity[]): Promise<void> {
+    if (unfitted.length === 0) {
+      return;
+    }
+    const wanted = unfitted.reduce((n, e) => n + fits(e), 0);
+    const there = this.#stored(MODULE, this.stations()) + (await this.p.have(MODULE));
+    if (there < Math.min(4, wanted)) {
+      return;
+    }
+    await this.fetch({ [MODULE]: Math.min(wanted, there, 24) });
+    let left = await this.p.have(MODULE);
+    for (const e of unfitted) {
+      if (left < fits(e)) {
+        return;
+      }
+      const put = await this.p.put(e, { [MODULE]: fits(e) }, "modules");
+      left -= put[MODULE] ?? 0;
+      this.fitted.add(at(e));
     }
   }
 
@@ -421,7 +465,7 @@ export class Factory {
       await this.p.go(e, 8);
       const { task } = await this.p.op<{ task?: number }>("repair", { entity: { $handle: e.$handle } });
       if (task !== undefined) {
-        await this.p.task(task, 20);
+        await this.p.task(task, 120);
       }
     }
   }
@@ -621,6 +665,22 @@ export class Factory {
     return out;
   }
 
+  /** Trees are few on this map: the nearest first, then the wood to the west. */
+  async #wood(n: number): Promise<void> {
+    const places = [{ x: 0, y: 125, radius: 60 }, { x: -200, y: 120, radius: 120 }];
+    for (const [i, place] of places.entries()) {
+      try {
+        await this.p.go(place, 6);
+        await this.p.gather("wood", Math.max(150, n), place.radius);
+        return;
+      } catch (error) {
+        if (i === places.length - 1 || !/nothing else gives wood/.test((error as Error).message)) {
+          throw error;
+        }
+      }
+    }
+  }
+
   /** Builds as much of a layout as its makings allow, in its order. Answers what the next piece lacks, or nothing when it is whole. */
   async buildSome(layout: Plan[]): Promise<Items> {
     for (;;) {
@@ -642,8 +702,7 @@ export class Factory {
         }
         for (const [raw, n] of Object.entries(lacking)) {
           if (raw === "wood") {
-            await this.p.go({ x: 0, y: 125 }, 6);
-            await this.p.gather("wood", Math.max(150, n), 60);
+            await this.#wood(n);
           } else if (raw === "stone") {
             await this.p.gather("stone", n);
           }

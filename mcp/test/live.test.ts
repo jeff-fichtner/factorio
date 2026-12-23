@@ -107,6 +107,7 @@ describe("acting as the player", () => {
     const { task } = (await link.request("walk_to", { character, position: goal })) as { task: number };
     const state = await until(task, 20_000);
     assert.equal(state.status, "done", JSON.stringify(state));
+    assert.ok(state.seconds >= 0 && state.seconds < 20, JSON.stringify(state));
     const now = (await lua(`h(${character.$handle}).position`)) as { x: number; y: number };
     assert.ok(Math.hypot(now.x - goal.x, now.y - goal.y) <= 1.5, JSON.stringify(now));
   });
@@ -171,10 +172,10 @@ describe("the MCP server", () => {
   });
 });
 
-async function until(task: number, timeoutMs: number): Promise<{ status: string; detail?: unknown }> {
+async function until(task: number, timeoutMs: number): Promise<{ status: string; seconds: number; detail?: unknown }> {
   const end = Date.now() + timeoutMs;
   for (;;) {
-    const state = (await link.request("task", { task })) as { status: string; detail?: unknown };
+    const state = (await link.request("task", { task })) as { status: string; seconds: number; detail?: unknown };
     if (state.status !== "running" || Date.now() > end) {
       return state;
     }

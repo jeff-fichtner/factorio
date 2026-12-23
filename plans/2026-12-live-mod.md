@@ -191,6 +191,13 @@ petroleum gas; 5,960 red, 5,785 green, 3,350 blue, 1,600 purple and 1,000 yellow
 | 16h00 | Silo researched and built (1,000 steel, 1,000 concrete, 200 processing units, 200 electric engines) | 1 silo |
 | 20h00 | 100 rocket parts, launch | |
 
+**Where it stands, 2026-12-23 05:00: the counted run has not begun.** Practice reached blue science at 6h38, every stage but the silo at 10h03 and
+the silo's research at 21h. The silo and the launch are not practised yet; the last practice game was helped with research and iron
+to get there. What practice changed: the iron patch is too small for waste, so mining productivity and productivity modules come
+early and a second round of drills digs the strips between the first; repairs come before nests; limits count the game's time.
+Next: `npm run check`, then the counted run from its first tick with `PLAY_SETTINGS=.env.own` (data in `out/run`, copies of saves in
+`C:/dev/games/factorio/out/runs/rocket-2/`). Every game is saved and stopped by 07:50 on 2026-12-23 and none runs before 12:00.
+
 Rules the scripts keep, each from a fault of the first run: every step starts by asking whether the character lives, fills turrets and fires
 before anything else, and has a limit; stages know from the game's data which technologies they wait for; nests within 210 tiles are
 looked for every quarter of an hour; a test proves offline that every machine of the plan has power.

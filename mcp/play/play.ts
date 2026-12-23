@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GameError } from "../src/link.ts";
 import { clearNest } from "./clear.ts";
-import { Factory, neededFor } from "./factory.ts";
+import { Factory, neededFor, near } from "./factory.ts";
 import { burners } from "./opening.ts";
 import { add, clock, Died, far, Player, type Entity, type Items, type Point } from "./player.ts";
 import { research, stages, type Stage } from "./stages.ts";
@@ -18,14 +18,14 @@ const PATIENCE = 20 * 3600;
 const SPEED = 60;
 const HOME = { x: 0, y: 20 };
 /** How far out nests are cleared: what they send comes from no further, and what they settle reaches the factory from there. */
-const WATCHED = 210;
+const WATCHED = 260;
 const SAFE = process.env.PLAY_SAFE ?? "";
 if (!existsSync(SAFE)) {
   throw new Error("PLAY_SAFE is not a folder: where a copy of every save goes, outside what is deleted with the worktree");
 }
 let nextSave = 0;
 /** What is taken to nests that settled since: they are few and young. */
-const KIT: Items = { "gun-turret": 12, "firearm-magazine": 250 };
+const KIT: Items = { "gun-turret": 14, "firearm-magazine": 300 };
 
 const p = new Player();
 await p.begin(SPEED, 100_000);
@@ -106,14 +106,16 @@ async function rounds(more: number): Promise<Items> {
 async function sweep(where: Point[], kit: Items): Promise<Items> {
   f.keep = { ...kit };
   const { wearing } = await p.op<{ wearing: { guns: Items; armor: Items } }>("state");
-  const armour: Items = (await f.researched()).has("heavy-armor") ? { "heavy-armor": 1 } : {};
-  const lacking = await makings(Object.fromEntries(Object.entries({ ...kit, "submachine-gun": 1, ...armour }).filter(([item]) => wearing.guns[item] === undefined && wearing.armor[item] === undefined)));
+  const done = await f.researched();
+  const worn: Items = { ...(done.has("military") ? { "submachine-gun": 1 } : {}), ...(done.has("heavy-armor") ? { "heavy-armor": 1 } : {}) };
+  const lacking = await makings(Object.fromEntries(Object.entries({ ...kit, ...worn }).filter(([item]) => wearing.guns[item] === undefined && wearing.armor[item] === undefined)));
   if (Object.keys(lacking).length > 0) {
     return lacking;
   }
   await arm();
   const left = [...where];
-  while (left.length > 0) {
+  // Two at most on one way out: nobody feeds the factory meanwhile.
+  for (let outing = 0; outing < 2 && left.length > 0; outing++) {
     // The nearest next, so that the way to one does not lead through another.
     const nest = left.sort((a, b) => far(a, p.position) - far(b, p.position)).shift()!;
     if ((await p.have("firearm-magazine")) < 120 || (await p.have("gun-turret")) < 7) {
@@ -161,11 +163,44 @@ async function keep(): Promise<void> {
   nextSave = f.tick + 30 * 3600;
 }
 
+/** Launches the rocket once it stands ready. Answers whether one has gone up. */
+async function launch(): Promise<boolean> {
+  const silo = [...p.standing.values()].find((e) => e.name === "rocket-silo");
+  if (silo === undefined) {
+    return false;
+  }
+  const { rocket } = await p.op<{ rocket: { status: string; parts: number; of: number } }>("inspect", { entity: { $handle: silo.$handle } });
+  if (rocket.parts !== rocketParts) {
+    rocketParts = rocket.parts;
+    changed = f.tick;
+    say(`the rocket: ${rocket.parts} of ${rocket.of} parts, ${rocket.status}`);
+  }
+  if (rocket.status !== "rocket_ready") {
+    return false;
+  }
+  await p.go(silo, 8);
+  await p.op("launch_rocket", { entity: { $handle: silo.$handle } });
+  say("the rocket is launched");
+  for (let i = 0; i < 20; i++) {
+    await p.wait(10);
+    const { rockets_launched } = await p.op<{ rockets_launched: number }>("state");
+    if (rockets_launched > 0) {
+      say(`rockets launched: ${rockets_launched}`);
+      await p.game.save("rocket-launched", true);
+      copyFileSync(join(p.data, "saves", "rocket-launched.zip"), join(SAFE, "rocket-launched.zip"));
+      return true;
+    }
+  }
+  throw new Error("the rocket was launched and the game does not count it");
+}
+let rocketParts = 0;
+
 async function step(): Promise<boolean> {
   const done = await f.researched();
-  const group = research.find((g) => g.wanted.some((t) => !done.has(t))) ?? research.at(-1)!;
+  const at = research.findIndex((g) => g.wanted.some((t) => !done.has(t)));
+  const group = research.at(at)!;
   f.wanted = group.wanted;
-  f.ahead = research.flatMap((g) => g.wanted);
+  f.ahead = at === -1 ? [] : research[at + 1]?.wanted ?? [];
   f.extra = add({ ...ordered }, group.extra ?? {});
   const began = (await p.check()).tick;
   const { short } = await f.tour();
@@ -174,15 +209,19 @@ async function step(): Promise<boolean> {
   const upTo = last === undefined ? stages : stages.slice(0, stages.findIndex((s) => s.name === last) + 1);
   const stage = upTo.find((s) => isOpen(s, done) && !isDone(s));
   const study = await f.study(done);
+  if (await launch()) {
+    return true;
+  }
   if (last !== undefined && upTo.every(isDone)) {
     return true;
   }
   let lacking: Items = {};
   const all = [...p.standing.values()];
-  const turrets = all.filter((e) => e.name === "gun-turret");
-  if (turrets.some((e) => (e.holds?.["firearm-magazine"] ?? 0) < 3)) {
+  const turrets = all.filter((e) => e.name === "gun-turret" && near(e));
+  const empty = turrets.filter((e) => Object.values(e.holds ?? {}).reduce((sum, n) => sum + n, 0) < 3).length;
+  if (empty > 0) {
     // A turret without rounds comes before anything else is built.
-    lacking = await rounds(20);
+    lacking = await rounds(Math.min(100, 10 * empty));
   }
   if (Object.keys(lacking).length === 0 && f.tick - lastSweep > 15 * 3600 && done.has("gun-turret") && stages.filter((s) => s.nests !== undefined).every((s) => isDone(s))) {
     sweeping = await nests();
@@ -194,6 +233,7 @@ async function step(): Promise<boolean> {
     const kit = await sweep(sweeping, KIT);
     if (Object.keys(kit).length === 0) {
       sweeping = [];
+      lastSweep = f.tick - 10 * 3600;
       return false;
     }
     if (f.tick - saidKit > 10 * 3600) {
@@ -207,9 +247,12 @@ async function step(): Promise<boolean> {
     lacking = await sweep(stage.nests.filter((n) => !cleared.has(`${n.x},${n.y}`)), stage.kit!);
   } else if (stage?.plan !== undefined) {
     f.keep = {};
+    const todo = p.missing(stage.plan);
     lacking = await f.buildSome(stage.plan);
     if (Object.keys(lacking).length === 0) {
-      say(`built ${stage.name} (tour ${toured}s)`);
+      // Which few, when it is a repair, tells what keeps going missing.
+      const which = todo.length < 6 ? `: ${todo.map((e) => `${e.name} ${e.x},${e.y}`).join(", ")}` : `, ${todo.length} parts`;
+      say(`built ${stage.name}${which} (tour ${toured}s)`);
       changed = f.tick;
       return false;
     }

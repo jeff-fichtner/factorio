@@ -110,7 +110,7 @@ export function oreUnder(x: number, y: number): Record<string, number> {
 }
 
 /** A column of smelter units down a patch: every row where a drill sees enough of the one ore and none of another. */
-export function smelterColumn(ore: "i" | "c" | "s", cx: number, from: number, to: number, furnace = "stone-furnace", only?: "west" | "east"): { plans: Plan[][]; units: number } {
+export function smelterColumn(ore: "i" | "c" | "s", cx: number, from: number, to: number, furnace: string = "stone-furnace", only?: "west" | "east"): { plans: Plan[][]; units: number } {
   const plans: Plan[][] = [];
   let units = 0;
   const good = (x: number, y: number) => {
@@ -136,6 +136,8 @@ export const ironEast = smelterColumn("i", 27.5, 46.5, 70.5);
 export const ironWest = smelterColumn("i", 13.5, 46.5, 58.5);
 export const copperWest = smelterColumn("c", 1.5, 56.5, 77.5);
 export const copperEast = smelterColumn("c", 16.5, 62.5, 74.5, "stone-furnace", "west");
+/** The same smelters with furnaces twice as fast, which keep up with their drills. */
+export const faster = (plans: Plan[][]): Plan[] => plans.flat().map((e) => (e.name === "stone-furnace" ? { ...e, name: "steel-furnace" } : e));
 export const stoneField = smelterColumn("s", -50.5, -19.5, -13.5);
 
 /** Coal for the furnaces and the first boilers, dug into a chest. */
@@ -188,6 +190,9 @@ export const magazines: Plan[] = [
   { name: "inserter", x: -57.5, y: -24.5, direction: S }, { name: "inserter", x: -59.5, y: -22.5, direction: E },
 ];
 
+/** The same machine on piercing rounds, which the belts then carry behind the plain ones. */
+export const piercing: Plan[] = [{ name: "assembling-machine-1", x: -57.5, y: -22.5, recipe: "piercing-rounds-magazine", change: true }];
+
 const belt = (n: number, at: (i: number) => { x: number; y: number }, direction: number): Plan[] => Array.from({ length: n }, (_, i) => ({ name: "transport-belt", ...at(i), direction }));
 export const beltNorth: Plan[] = belt(102, (i) => ({ x: -57.5 + i, y: -25.5 }), E);
 export const beltWest: Plan[] = belt(113, (i) => ({ x: -60.5, y: -22.5 + i }), S);
@@ -205,10 +210,10 @@ const turret = (x: number, y: number, side: "north" | "west" | "south" | "east")
   const inserter = { north: { x: x + 0.5, y: y + 1.5, direction: S }, south: { x: x + 0.5, y: y - 1.5, direction: N }, west: { x: x + 1.5, y: y + 0.5, direction: E }, east: { x: x - 1.5, y: y + 0.5, direction: W } }[side];
   return [{ name: "gun-turret", x, y }, { name: "burner-inserter", ...inserter, items: { coal: 2 } }];
 };
-export const turretsNorth: Plan[][] = [39, 11, -17, -45, 25, -3, -31, -58].map((x) => [0, 2, 4].flatMap((d) => turret(x + d, -28, "north")));
-export const turretsWest: Plan[][] = [-14, 22, 58, 4, 40, 76].map((y) => [0, 2].flatMap((d) => turret(-63, y + d, "west")));
-export const turretsSouth: Plan[][] = [98, 54, 10, -34, 76, 32, -12, -56].map((x) => [0, 2].flatMap((d) => turret(x + d, 93, "south")));
-export const turretsEast: Plan[][] = [54, 84, 69].map((y) => [0, 2, 4].flatMap((d) => turret(116, y + d, "east")));
+export const turretsNorth: Plan[][] = [32, 4, -24, -52, 18, -10, -38].flatMap((x) => [[4, 6, 8], [0, 2, 10, 12]].map((ds) => ds.flatMap((d) => turret(x + d, -28, "north")))).sort((a, b) => b.length - a.length).reverse();
+export const turretsWest: Plan[][] = [-14, 22, 58, 4, 40, 76].map((y) => [0, 2, 4, 6].flatMap((d) => turret(-63, y + d, "west")));
+export const turretsSouth: Plan[][] = [98, 54, 10, -34, 76, 32, -12, -56].map((x) => [0, 2, 4].flatMap((d) => turret(x + d, 93, "south")));
+export const turretsEast: Plan[][] = [54, 80, 67].map((y) => [0, 2, 4, 6].flatMap((d) => turret(116, y + d, "east")));
 
 /** From the iron on to the copper. */
 export const copperLine: Plan[] = poles([[25.5, 48.5], [20.5, 48.5], [20.5, 54.5], [14.5, 56.5]]);

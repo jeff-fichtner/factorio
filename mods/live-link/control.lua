@@ -308,37 +308,42 @@ link.ask_path = function(task, body, goal, radius)
     entity_to_ignore = body,
     pathfind_flags = { cache = false },
   }
-  task.next = 1
+  task.next, task.nearest, task.stuck = 1, nil, 0
   task.asked = { id = request, body = body, goal = goal, radius = radius, tick = game.tick }
   storage.path_requests[request] = task.id
 end
 
 -- One tick of walking along task.route: "walking", "there" or "stuck".
+-- Stuck is a second without getting nearer to the waypoint: a body can slide along what blocks it and never stand still.
 link.follow = function(task, body)
   local here = body.position
   local waypoint = task.route[task.next]
   while waypoint ~= nil and distance(here, waypoint) < 0.25 do
     task.next = task.next + 1
     waypoint = task.route[task.next]
+    task.nearest = nil
   end
+  local state = "walking"
   if waypoint == nil then
-    body.walking_state = { walking = false, direction = defines.direction.north }
-    task.stuck, task.last = 0, nil
-    return "there"
-  end
-  if task.last ~= nil and distance(here, task.last) < 0.001 then
-    task.stuck = (task.stuck or 0) + 1
-    if task.stuck > 60 then
-      body.walking_state = { walking = false, direction = defines.direction.north }
-      task.stuck, task.last = 0, nil
-      return "stuck"
-    end
+    state = "there"
   else
-    task.stuck = 0
+    local left = distance(here, waypoint)
+    if task.nearest == nil or left < task.nearest - 0.01 then
+      task.nearest, task.stuck = left, 0
+    else
+      task.stuck = task.stuck + 1
+      if task.stuck > 60 then
+        state = "stuck"
+      end
+    end
   end
-  task.last = here
-  body.walking_state = { walking = true, direction = direction_to(here, waypoint) }
-  return "walking"
+  if state == "walking" then
+    body.walking_state = { walking = true, direction = direction_to(here, waypoint) }
+  else
+    body.walking_state = { walking = false, direction = defines.direction.north }
+    task.nearest, task.stuck = nil, 0
+  end
+  return state
 end
 
 STEP.walk = function(task, body)

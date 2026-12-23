@@ -5,8 +5,8 @@ import type { Plan } from "../play/player.ts";
 import { withoutPower } from "../play/power.ts";
 import { stages } from "../play/stages.ts";
 
-test("no two parts of the factory stand on one tile", () => {
-  mustNotOverlap(stages.filter((s) => s.name !== "second recipe").flatMap((s) => s.plan ?? []));
+test("no two parts of the factory stand on one tile, but for those that take another's place", () => {
+  mustNotOverlap(stages.filter((s) => !/^(second recipe|piercing rounds|faster .*)$/.test(s.name)).flatMap((s) => s.plan ?? []));
 });
 
 test("every machine has power once its stage stands", () => {

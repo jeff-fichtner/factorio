@@ -59,6 +59,9 @@ export function researchable(left: string[], done: Set<string>): string[] {
   return out;
 }
 
+/** Whether something stands where the factory is, and not left at a far nest. */
+export const near = (e: { x: number; y: number }): boolean => e.x > -130 && e.x < 180 && e.y > -90 && e.y < 310;
+
 export class Factory {
   readonly p: Player;
   /** Seconds of work a machine is given at a visit. */
@@ -288,18 +291,26 @@ export class Factory {
     for (const s of stations.filter((s) => s.recipe === "steam")) {
       want(s.inputs[0]!.chest, "coal", (stock.coal ?? 0) > 2500 ? 500 : 80);
     }
-    // Turrets take magazines without end, so their machine is kept full whatever else is made.
-    for (const s of stations.filter((s) => s.recipe === "firearm-magazine")) {
-      want(s.inputs[0]!.chest, "iron-plate", (stock["iron-plate"] ?? 0) > 1500 ? 800 : 200);
-    }
     const using: Items = {};
+    // Turrets take rounds without end: the machine that fills their belts, and no chest, is kept full whatever else is made.
+    const forTurrets = (s: Station) => s.output === undefined && s.recipe.endsWith("-magazine");
+    for (const s of stations.filter(forTurrets)) {
+      const runs = (stock["iron-plate"] ?? 0) > 1500 ? 200 : 50;
+      for (const [item, n] of Object.entries(recipes[s.recipe]!.in)) {
+        using[item] = (using[item] ?? 0) + n * runs;
+        want(s.inputs[0]!.chest, item, n * runs);
+      }
+    }
     const order = [...new Set(stations.map((s) => s.recipe))].sort((a, b) => depth(b) - depth(a));
     for (const name of this.fuelOnly ? [] : order) {
       const recipe = recipes[name];
-      if (recipe === undefined || name === "firearm-magazine") {
+      if (recipe === undefined) {
         continue;
       }
-      const group = stations.filter((s) => s.recipe === name);
+      const group = stations.filter((s) => s.recipe === name && !forTurrets(s));
+      if (group.length === 0) {
+        continue;
+      }
       const product = Object.keys(recipe.out)[0]!;
       const yields = recipe.out[product]!;
       const loose = this.#stored(product, stations) + (held[product] ?? 0);
@@ -339,6 +350,11 @@ export class Factory {
         }
       }
     }
+    for (const silo of this.#all.filter((e) => e.name === "rocket-silo")) {
+      for (const [part, n] of Object.entries(recipes["rocket-part"]!.in)) {
+        want(silo, part, n * 10);
+      }
+    }
     // Everything that burns coal and is fed by hand.
     for (const e of this.#all) {
       const target = { "stone-furnace": 30, "steel-furnace": 30, "burner-mining-drill": 15, boiler: 5 }[e.name];
@@ -346,14 +362,43 @@ export class Factory {
         want(e, "coal", target, 0.6);
       }
     }
-    for (const e of this.#all.filter((e) => e.name === "gun-turret")) {
+    for (const e of this.#all.filter((e) => e.name === "gun-turret" && near(e))) {
       // Those on a belt are filled by it; a visit is for one that ran low all the same.
-      want(e, "firearm-magazine", 10, 0.4);
+      if ((e.holds?.["piercing-rounds-magazine"] ?? 0) < 4) {
+        want(e, "firearm-magazine", 10, 0.4);
+      }
     }
     await this.#dig(needs, stations, held);
     const { short, delivered } = await this.haul(needs, stations, held);
     await p.settle();
+    await this.#mend();
     return { short, delivered };
+  }
+
+  /** Repairs the turrets that suffered most, a few on each tour. */
+  async #mend(): Promise<void> {
+    const hurt = this.#all.filter((e) => e.name === "gun-turret" && near(e) && (e.health ?? 400) < 260).sort((a, b) => a.health! - b.health!).slice(0, 6);
+    if (hurt.length === 0) {
+      return;
+    }
+    const packs = { "repair-pack": 2 * hurt.length };
+    if ((await this.p.have("repair-pack")) < hurt.length) {
+      const lacking = await this.fetch(this.bill(packs, await this.p.inventory()));
+      if (Object.keys(lacking).length > 0) {
+        return;
+      }
+      await this.p.craft(packs).catch((error: Error) => { if (!/not enough to make more/.test(error.message)) { throw error; } });
+    }
+    for (const e of hurt) {
+      if ((await this.p.have("repair-pack")) === 0) {
+        return;
+      }
+      await this.p.go(e, 8);
+      const { task } = await this.p.op<{ task?: number }>("repair", { entity: { $handle: e.$handle } });
+      if (task !== undefined) {
+        await this.p.task(task, 20);
+      }
+    }
   }
 
   /** Boilers gone cold stop the drills that dig their coal: the first of it is dug by hand. */

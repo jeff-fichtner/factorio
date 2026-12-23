@@ -218,6 +218,17 @@ describe("the body", () => {
     await call("drive", { action: "leave" });
   });
 
+  it("ends a walk that slides along an obstacle without getting nearer", async () => {
+    await go(-60, 60);
+    await lua('for x = -70, -50 do game.surfaces.nauvis.create_entity{name="stone-wall", position={x, 62}, force="player"} end');
+    const { task } = await call("walk_to", { position: { x: -40, y: 60 }, wait: 0 });
+    // The way is set by hand: a point inside the wall, a little to the side, so the body slides to and fro in front of it.
+    await lua(`storage.tasks[${task}].route = {{x=-59.93, y=62.5}} storage.tasks[${task}].next, storage.tasks[${task}].asked = 1, nil`);
+    await call("wait", { seconds: 10, speed: 20 });
+    const state = await lua(`local t = storage.tasks[${task}] return {status=t.status, reason=type(t.detail) == "table" and t.detail.reason or nil}`);
+    assert.deepEqual(state, { status: "failed", reason: "stuck" });
+  });
+
   it("picks up what lies on the ground", async () => {
     await lua('game.surfaces.nauvis.spill_item_stack{position=storage.own.position, stack={name="copper-plate", count=6}}');
     assert.equal((await call("pick_up")).detail.gained, 6);

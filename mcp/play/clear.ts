@@ -1,5 +1,7 @@
 import { at, clock, Died, far, type Entity, type Player, type Point } from "./player.ts";
 
+/** Where turrets carried to nests were set down: only these are taken up again, never those that guard the factory. */
+const carried = new Set<string>();
 /** Turrets in the two rows, of what is at hand. */
 const LINE = 12;
 const FIGHTING_SPEED = 6;
@@ -23,7 +25,7 @@ export async function clearNest(p: Player, cx: number, cy: number, radius: numbe
 
 async function creep(p: Player, cx: number, cy: number, radius: number): Promise<boolean> {
   const enemies = async (near: Point, r: number, type: string[]) => Object.values((await p.op<{ entities: Record<string, Found> }>("find", { near, radius: r, force: "enemy", limit: 200, type })).entities);
-  const mine = async (): Promise<Entity[]> => (await p.survey()).filter((e) => e.name === "gun-turret" && far(e, p.position) < 40);
+  const mine = async (): Promise<Entity[]> => (await p.survey()).filter((e) => e.name === "gun-turret" && carried.has(at(e)) && far(e, p.position) < 40);
   const quietly = <T>(what: Promise<T>) => what.catch((error: Error) => { if (error instanceof Died) { throw error; } last = error.message; return undefined; });
   let last = "";
 
@@ -38,6 +40,7 @@ async function creep(p: Player, cx: number, cy: number, radius: number): Promise
       const position = { x: Math.round(front.x - u.y * side * 2.3 + u.x * row * 2.3), y: Math.round(front.y + u.x * side * 2.3 + u.y * row * 2.3) };
       if (await quietly(p.op("build", { item: "gun-turret", position, items: { "firearm-magazine": 8 } }))) {
         placed++;
+        carried.add(at(position));
       }
     }
   }
@@ -89,7 +92,8 @@ async function creep(p: Player, cx: number, cy: number, radius: number): Promise
       await setDown(front, u, LINE - line.length);
       line = await mine();
       if (line.length === 0) {
-        throw new Error(`no turret stands near ${at(front)}: ${last}, ${await p.have("gun-turret")} turrets, ${await p.have("firearm-magazine")} magazines`);
+        console.log(`no turret stands near ${at(front)}: ${last}, ${await p.have("gun-turret")} turrets, ${await p.have("firearm-magazine")} magazines`);
+      break;
       }
     }
     // Worms reach further than turrets: with their rounds in, the turrets stand alone and the character waits out of range.
@@ -102,7 +106,8 @@ async function creep(p: Player, cx: number, cy: number, radius: number): Promise
       await p.wait(0.5, undefined, 4);
       const { health } = await p.check();
       if (health < 130) {
-        await quietly(p.go({ x: p.position.x + u.x * 26, y: p.position.y + u.y * 26 }, 2));
+        // Back, but no further than the turrets reach: what follows the character is theirs to shoot.
+        await quietly(p.go({ x: front.x + u.x * 15, y: front.y + u.y * 15 }, 2));
         await p.wait(30, undefined, 40);
         await quietly(p.go(stand, 2));
       }

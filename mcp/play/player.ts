@@ -160,11 +160,16 @@ export class Player {
     let result: Task = { status: "none" };
     for (const radius of [within - 0.5, within - 0.5, Math.max(1, within - 3)]) {
       const { task } = await this.op<{ task: number }>("walk_to", { position: to, radius });
-      result = await this.task(task);
+      result = await this.task(task, 90);
       this.position = (await this.op<{ position: Point }>("actor")).position;
       if (far(this.position, to) <= within) {
         return;
       }
+      // Held up by something the pathfinder thought passable: from a few tiles aside it finds another way.
+      const angle = Math.random() * 2 * Math.PI;
+      const aside = { x: this.position.x + 5 * Math.cos(angle), y: this.position.y + 5 * Math.sin(angle) };
+      const step = await this.op<{ task: number }>("walk_to", { position: aside, radius: 2 });
+      await this.task(step.task, 20);
     }
     if (mayTakeDown && (await this.escape(to, within))) {
       return;
@@ -289,7 +294,7 @@ export class Player {
     }
   }
 
-  /** Places for a drill with no ore left under them. */
+  /** Places where nothing is built: no ore left under a drill, or something in the way that cannot be moved. */
   readonly barren = new Set<string>();
 
   /** Lets game time pass, fast. Answers what ended it. */
@@ -340,7 +345,17 @@ export class Player {
       if (!(await this.clearGround(plan)) && far(this.position, plan) <= 5) {
         await this.stepAway(plan);
       }
-      built = await place();
+      try {
+        built = await place();
+      } catch (still) {
+        if (!/blocked or out of reach/.test((still as Error).message)) {
+          throw still;
+        }
+        // Left out for as long as this script runs, rather than tried for ever.
+        console.log(`  ${(still as Error).message}: left out`);
+        this.barren.add(at(plan));
+        return undefined;
+      }
     }
     const entity: Entity = { ...built, x: built.position.x, y: built.position.y };
     // An assembler stands north until its recipe gives it a pipe to turn.
@@ -427,7 +442,7 @@ export class Player {
     const places = new Map(layout.map((p) => [at(p), p]));
     return [...places.values()].filter((p) => {
       const there = this.standing.get(at(p));
-      return !this.barren.has(at(p)) && (there?.name !== p.name || p.change === true && there.recipe !== p.recipe);
+      return !this.barren.has(at(p)) && (there === undefined || (there.name !== p.name && BETTER[p.name] !== there.name) || p.change === true && there.recipe !== p.recipe);
     });
   }
 
@@ -450,6 +465,9 @@ export class Player {
     this.standing.delete(at(entity));
   }
 }
+
+/** What does the work of a thing as well: it is not taken down for it. */
+const BETTER: Record<string, string> = { "stone-furnace": "steel-furnace", "assembling-machine-1": "assembling-machine-2" };
 
 /** Recipes that make more than one. */
 const YIELD: Record<string, number> = { "copper-cable": 2, "transport-belt": 2, "small-electric-pole": 2, "underground-belt": 2, "pipe-to-ground": 2, "iron-stick": 2, rail: 2, concrete: 10 };

@@ -180,7 +180,8 @@ async function byHand(p: Player, count: number): Promise<void> {
 async function raise(p: Player): Promise<void> {
   await p.survey();
   for (const e of [...row(0), ...row(1)].filter((e) => e.name === "steel-furnace")) {
-    if (p.missing([e]).length > 0) {
+    const { "steel-plate": steel = 0, "stone-brick": bricks = 0, "steel-furnace": ready = 0 } = await p.inventory();
+    if (p.missing([e]).length > 0 && (ready > 0 || (steel >= 6 && bricks >= 10))) {
       await p.craft({ "steel-furnace": 1 });
       await p.build(e);
     }
@@ -198,19 +199,27 @@ async function raise(p: Player): Promise<void> {
   };
   await arm();
   for (const e of p.missing(outpost)) {
-    for (let tries = 0; (await p.have(e.name)) === 0; tries++) {
+    let lacks = false;
+    for (let tries = 0; !lacks && (await p.have(e.name)) === 0; tries++) {
       try {
         await p.craft({ [e.name]: 1 });
       } catch (error) {
-        if (!/not enough to make more|cannot|lack|ingredient/.test((error as Error).message) || tries > 12) {
+        if (!/not enough to make more|cannot|lack|ingredient/.test((error as Error).message)) {
           throw error;
         }
         await serve(p);
-        if ((await p.have("iron-plate")) < 30) {
+        if ((await p.have("iron-plate")) >= 30 || tries > 12) {
+          // It is not iron that is short: the rest of the outpost works without this one until the next trip brings what it takes.
+          console.log("  left for the next trip:", e.name, at(e));
+          lacks = true;
+        } else {
           const works = standing(p, "electric-mining-drill").some((d) => d.status === "working");
           await (works ? p.wait(40) : byHand(p, 100));
         }
       }
+    }
+    if (lacks) {
+      continue;
     }
     await p.build(e, e.name === "burner-inserter" ? { coal: 2 } : undefined);
     if (e.name === "burner-inserter") {
@@ -241,7 +250,7 @@ export async function trip(p: Player, f: Factory): Promise<void> {
   await outfit(p, f);
   const stands = [...p.standing.values()].some((e) => e.name === "electric-mining-drill" && here(e));
   if (stands) {
-    await f.fetch({ coal: 1500, "solid-fuel": 300, "gun-turret": 4, "firearm-magazine": 150, "copper-plate": 150 });
+    await f.fetch({ coal: 1500, "solid-fuel": 300, "gun-turret": 4, "firearm-magazine": 150, "copper-plate": 150, "steel-plate": 60, "stone-brick": 100, stone: 10, pipe: 20, "electronic-circuit": 40 });
     const coal = await p.have("coal");
     if (coal < COAL) {
       // Each piece of it is some fourteen plates: worth digging by hand when the stores hold none.

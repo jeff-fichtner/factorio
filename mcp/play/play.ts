@@ -241,10 +241,11 @@ async function step(): Promise<boolean> {
   // Once plates come from the outpost, what stood on the spent iron at home is not put up again.
   const wanted = done.has("production-science-pack") ? stages.filter((s) => !/iron/.test(s.name)) : stages;
   const upTo = last === undefined ? wanted : wanted.slice(0, wanted.findIndex((s) => s.name === last) + 1);
-  // With hardly a plate left, what makes plates comes before all that takes them, but for the power it runs on.
+  // With hardly a plate left of iron or of copper, what makes it comes before all that takes it, but for the power it runs on.
   const starved = (f.stock(await p.inventory())["iron-plate"] ?? 0) < 400;
   const open = upTo.filter((s) => isOpen(s, done) && !isDone(s));
-  const stage = open[0]?.name === "power" || !starved ? open[0] : open.find((s) => s.name.startsWith("iron")) ?? open[0];
+  const bare = starved ? /^iron/ : (f.stock(await p.inventory())["copper-plate"] ?? 0) < 200 ? /^(coal|copper)/ : undefined;
+  const stage = open[0]?.name === "power" || bare === undefined ? open[0] : open.find((s) => bare.test(s.name)) ?? open[0];
   const study = await f.study(done);
   if (await launch()) {
     return true;

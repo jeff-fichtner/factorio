@@ -191,12 +191,17 @@ petroleum gas; 5,960 red, 5,785 green, 3,350 blue, 1,600 purple and 1,000 yellow
 | 16h00 | Silo researched and built (1,000 steel, 1,000 concrete, 200 processing units, 200 electric engines) | 1 silo |
 | 20h00 | 100 rocket parts, launch | |
 
-**Where it stands, 2026-12-23 05:00: the counted run has not begun.** Practice reached blue science at 6h38, every stage but the silo at 10h03 and
-the silo's research at 21h. The silo and the launch are not practised yet; the last practice game was helped with research and iron
-to get there. What practice changed: the iron patch is too small for waste, so mining productivity and productivity modules come
-early and a second round of drills digs the strips between the first; repairs come before nests; limits count the game's time.
-Next: `npm run check`, then the counted run from its first tick with `PLAY_SETTINGS=.env.own` (data in `out/run`, copies of saves in
-`C:/dev/games/factorio/out/runs/rocket-2/`). Every game is saved and stopped by 07:50 on 2026-12-23 and none runs before 12:00.
+**Where it stands, 2026-12-23 06:35: the counted run is under way, at 23h37 of 48 h.** It started at 05:55 as "rocket-2" (settings `.env.own`,
+data in `out/run`, copies of saves in `C:/dev/games/factorio/out/runs/rocket-2/`). No save has been loaded. Blue science about 5h20, yellow 7h58,
+rocket fuel 8h33; an attack from the west razed the ore and boiler side between 10h and 11h and it was rebuilt by 17h; the silo's research began
+about 22h. Iron ore near the base is running out.
+
+**A walk that practice knowledge steered.** At 22h49 the character was sent north-west, to (-265,-300), towards an iron patch near (-384,-448).
+That patch was known only because a practice game had generated the wider map with `lua`, which the counted run refuses. The first run never saw
+it. The walk was broken off, nothing was mined or built there, and the patch is not used unless the run finds it by its own means
+(walking without that aim, or radar). What the walk itself charted stays in the run's save.
+
+Every game is saved and stopped by 07:50 on 2026-12-23 and none runs before 12:00.
 
 Rules the scripts keep, each from a fault of the first run: every step starts by asking whether the character lives, fills turrets and fires
 before anything else, and has a limit; stages know from the game's data which technologies they wait for; nests within 210 tiles are

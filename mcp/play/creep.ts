@@ -45,6 +45,12 @@ for (let round = 0; round < 90; round++) {
   if (structures.length === 0) {
     break;
   }
+  if ((await p.have("firearm-magazine")) < 30) {
+    console.log("out of magazines: back with the turrets that stand near");
+    await takeUp(await mine());
+    await p.go({ x: p.position.x * 0.4, y: p.position.y * 0.4 }, 5);
+    break;
+  }
   const targets = [...structures, ...units].sort((a, b) => far(a.position, p.position) - far(b.position, p.position));
   const t = targets[0]!;
   const d = Math.max(1, far(t.position, p.position));

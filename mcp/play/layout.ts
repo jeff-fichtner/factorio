@@ -158,7 +158,7 @@ export const coalDrills = (k: number): Plan[] => [
 
 /** Gun turrets in pairs round everything that stands. */
 export const guards: Plan[] = ([
-  [-26, 40], [-6, 66], [-28, 6], [-6, -5], [44, 56], [16, -5], [12, 82], [-26, 50], [46, 4], [-28, 18], [32, 76], [36, -5], [-24, -6], [-8, 56], [44, 66], [24, 80],
+  [13, 40], [34, 39], [-26, 40], [-6, 66], [-28, 6], [-6, -5], [44, 56], [16, -5], [12, 82], [-26, 50], [46, 4], [-28, 18], [32, 76], [36, -5], [-24, -6], [-8, 56], [44, 66], [24, 80],
 ] as [number, number][]).flatMap(([x, y]) => [{ name: "gun-turret", x, y }, { name: "gun-turret", x: x + 2, y }]);
 
 /** From the iron on to the copper. */

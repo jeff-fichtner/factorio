@@ -1,7 +1,8 @@
 import { tour } from "./burners.ts";
 import { at, clock, Player, type Entity, type Plan } from "./player.ts";
 
-/** Burner drills feeding furnaces, grown from their own plates; coal and stone into chests. Goes on until all of it stands. */
+/** Burner drills feeding furnaces, grown from their own plates; coal and stone into chests. Goes on until all of it stands, or the units with these x: node play/01-burner.ts [22,24,4] */
+const only = process.argv[2]?.split(",").map(Number);
 const p = new Player();
 await p.begin(60, 40);
 const say = async (what: string) => { const s = await p.op<{ tick: number; inventory: unknown }>("state"); console.log(clock(s.tick), what, JSON.stringify(s.inventory)); };
@@ -24,7 +25,8 @@ const COST: Record<string, { "iron-plate": number; stone: number }> = {
 };
 for (const unit of order) {
   const todo = p.missing(unit);
-  if (todo.length === 0) {
+  // Electric drills on the coal make the hand-fed ones there needless.
+  if (todo.length === 0 || (only !== undefined && !only.includes(unit[0]!.x)) || (unit[0]!.name === "iron-chest" && p.standing.has("-14.5,41.5"))) {
     continue;
   }
   for (;;) {

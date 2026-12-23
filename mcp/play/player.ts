@@ -163,8 +163,8 @@ export class Player {
 
   /** Walled in by its own buildings, the character picks up the small ones nearest to it until there is a way. */
   async escape(to: Point, within: number): Promise<boolean> {
-    const near = [...this.standing.values()].filter((e) => /inserter|chest|small-electric-pole|^pipe$/.test(e.name) && !e.name.endsWith("chest") && far(e, this.position) < 6)
-      .sort((a, b) => far(a, this.position) - far(b, this.position)).slice(0, 5);
+    const near = [...this.standing.values()].filter((e) => /inserter|small-electric-pole|^pipe$|stone-furnace/.test(e.name) && far(e, this.position) < 6)
+      .sort((a, b) => Number(a.name === "stone-furnace") - Number(b.name === "stone-furnace") || far(a, this.position) - far(b, this.position)).slice(0, 9);
     for (const e of near) {
       const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: e.$handle } });
       await this.task(task);

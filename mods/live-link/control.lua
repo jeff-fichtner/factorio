@@ -216,6 +216,9 @@ end
 local function position_of(v)
   local object = resolve(v)
   if object_name(object) ~= nil then
+    if not object.valid then
+      error("the entity is gone")
+    end
     return object.position
   end
   return object

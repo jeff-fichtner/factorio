@@ -143,8 +143,8 @@ describe("the MCP server", () => {
         "api", "blueprint", "book", "build", "build_ghosts", "build_inserter", "build_status", "builds", "call", "cancel", "configure", "copy_save", "craft",
         "data_stage", "drive", "edit_save", "equip", "events", "fight", "find", "fit_build", "game_status", "gather", "get", "inspect", "launch_rocket",
         "lay", "load_game", "lua", "mine", "new_game", "pick_up", "ping", "place_build", "put", "read_save", "release", "reload", "repair", "research",
-        "restart_game", "rotate", "run", "save_build", "save_game", "saves", "screenshot", "set", "speed", "start_game", "state", "stop_game", "take",
-        "task", "unwatch", "use_item", "wait", "walk_to", "watch",
+        "restart_game", "rotate", "run", "save_build", "save_game", "saves", "screenshot", "set", "speed", "start_game", "state", "stop_game", "survey", "take",
+        "task", "terrain", "unwatch", "use_item", "wait", "walk_to", "watch",
       ]);
       const ping = (await client.callTool({ name: "ping", arguments: {} })) as { content: { text: string }[] };
       assert.match(ping.content[0]!.text, /"protocol": "LL1"/);

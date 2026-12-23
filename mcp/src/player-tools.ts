@@ -108,6 +108,18 @@ export function registerPlayerTools(context: ToolContext): void {
     return text(await link.request("inspect", args));
   });
 
+  const area = z.object({ left_top: z.object({ x: z.number(), y: z.number() }), right_bottom: z.object({ x: z.number(), y: z.number() }) });
+
+  server.registerTool("survey", {
+    description: "Every building of the player's force in short, everywhere or in an area, by name or type: position, status, recipe, how much it has made, what it holds, fluids, and health when damaged.",
+    inputSchema: { player, character, area: area.optional(), name: z.union([z.string(), z.array(z.string())]).optional(), type: z.union([z.string(), z.array(z.string())]).optional() },
+  }, async (args) => text(await link.request("survey", args, 30_000)));
+
+  server.registerTool("terrain", {
+    description: "An area of the map as rows of characters, one a tile: i iron, c copper, k coal, s stone, u uranium, O oil, ~ water, # cliff, t tree, o rock, B own building, X another force's, . free, ? not on the map yet.",
+    inputSchema: { player, character, area },
+  }, async (args) => text(await link.request("terrain", args, 30_000)));
+
   // Moving items ----------------------------------------------------------------------------
 
   server.registerTool("gather", {

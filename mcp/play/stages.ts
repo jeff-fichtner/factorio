@@ -1,0 +1,33 @@
+import {
+  boiler, cellPlan, coalBelt, coalChest, coalDrills, coalLine, copperEast, copperLine, copperWest, guards, ironEast, ironWest, labPoles, labs, moreCoal, powerLine, reserve, southLine, water,
+} from "./layout.ts";
+import type { Plan } from "./player.ts";
+
+/** What stands, in the order it is wanted: whatever is missing first is built, or rebuilt, first. after names a technology it waits for. */
+export interface Stage { name: string; plan: Plan[]; after?: string }
+
+const pair = (list: Plan[], from: number, to: number): Plan[] => list.slice(from * 2, to * 2);
+const link: Plan[] = [{ name: "small-electric-pole", x: -13.5, y: 4.5 }];
+
+export const stages: Stage[] = [
+  { name: "power", plan: [...water, ...boiler(0, "top"), ...reserve, ...powerLine, ...labPoles] },
+  { name: "coal by hand", plan: [...coalLine, ...coalChest] },
+  { name: "iron east 0-2", plan: [...southLine, ...ironEast.plans.slice(0, 3).flat()] },
+  { name: "guards 0-3", plan: pair(guards, 0, 4) },
+  { name: "copper 0-2", plan: [...copperLine, ...copperWest.plans.slice(0, 3).flat()] },
+  { name: "coal belt", plan: [...coalDrills(0), ...coalBelt] },
+  { name: "boiler 1", plan: boiler(1, "top") },
+  { name: "guards 4-7", plan: pair(guards, 4, 8) },
+  { name: "more coal", plan: moreCoal },
+  { name: "iron east", plan: ironEast.plans.flat() },
+  { name: "coal belt drills", plan: [...coalDrills(1), ...coalDrills(2)] },
+  { name: "boiler 2", plan: boiler(2, "top") },
+  { name: "copper west", plan: copperWest.plans.flat() },
+  { name: "gears and red", plan: [...link, ...cellPlan({ recipe: "iron-gear-wheel", machine: "assembling-machine-1", col: 0, row: 0 }), ...[1, 2, 3, 4].flatMap((row) => cellPlan({ recipe: "automation-science-pack", machine: "assembling-machine-1", col: 0, row }))] },
+  { name: "magazines", plan: cellPlan({ recipe: "firearm-magazine", machine: "assembling-machine-1", col: 0, row: 5 }) },
+  { name: "eight labs", plan: labs.slice(0, 8) },
+  { name: "guards", plan: guards },
+  { name: "iron west", plan: ironWest.plans.flat() },
+  { name: "boiler 3", plan: boiler(3, "top") },
+  { name: "copper east", plan: copperEast.plans.flat() },
+];

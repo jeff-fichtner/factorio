@@ -1,0 +1,105 @@
+import { at, clock, far, Player, type Entity, type Point } from "./player.ts";
+
+/**
+ * Clears a nest with gun turrets carried forward: two short rows of them in range of the nearest enemy, the character behind,
+ * then taken up and set down again nearer. node play/creep.ts <x> <y> <radius>
+ */
+const [cx, cy, radius] = process.argv.slice(2).map(Number) as [number, number, number];
+const p = new Player();
+await p.begin(4, 25);
+p.hunting = true;
+const LINE = 9;
+interface Found { $handle: number; name: string; type: string; health: number; position: Point }
+const enemies = async (near: Point, r: number, type: string[]) => Object.values((await p.op<{ entities: Record<string, Found> }>("find", { near, radius: r, force: "enemy", limit: 200, type })).entities);
+const mine = async (): Promise<Entity[]> => (await p.survey()).filter((e) => e.name === "gun-turret" && far(e, p.position) < 40);
+const quietly = <T>(what: Promise<T>) => what.catch((error: Error) => { if (error.constructor.name === "Died") { throw error; } last = error.message; return undefined; });
+let last = "";
+
+/** Sets turrets down across the way to a target until count stand there. */
+async function setDown(front: Point, u: Point, count: number): Promise<void> {
+  const spots = [0, 1, -1, 2, -2].map((k) => [k, 0]).concat([[0, 1], [1, 1], [-1, 1], [2, 1], [-2, 1], [3, 0], [-3, 0], [3, 1], [-3, 1]]);
+  let placed = 0;
+  for (const [side, row] of spots as [number, number][]) {
+    if (placed >= count || (await p.have("gun-turret")) < 1 || (await p.have("firearm-magazine")) < 8) {
+      return;
+    }
+    const position = { x: Math.round(front.x - u.y * side * 2.3 + u.x * row * 2.3), y: Math.round(front.y + u.x * side * 2.3 + u.y * row * 2.3) };
+    if (await quietly(p.op("build", { item: "gun-turret", position, items: { "firearm-magazine": 8 } }))) {
+      placed++;
+    }
+  }
+}
+
+async function takeUp(those: Entity[]): Promise<void> {
+  for (const e of those) {
+    await quietly(p.take(e));
+    await quietly(p.mineEntity(e));
+  }
+}
+
+const began = (await p.check()).tick;
+for (let round = 0; round < 90; round++) {
+  const area = { x: cx, y: cy };
+  const structures = await enemies(area, radius, ["unit-spawner", "turret"]);
+  const units = await enemies(area, radius + 15, ["unit"]);
+  if (structures.length === 0) {
+    break;
+  }
+  const targets = [...structures, ...units].sort((a, b) => far(a.position, p.position) - far(b.position, p.position));
+  const t = targets[0]!;
+  const d = Math.max(1, far(t.position, p.position));
+  const u = { x: (p.position.x - t.position.x) / d, y: (p.position.y - t.position.y) / d };
+  const front = { x: t.position.x + u.x * 14, y: t.position.y + u.y * 14 };
+  const stand = { x: front.x + u.x * 5, y: front.y + u.y * 5 };
+  let line = (await mine()).filter((e) => far(e, t.position) < 17.5);
+  if (line.length < 5) {
+    if (d > 45) {
+      await p.go({ x: t.position.x + u.x * 40, y: t.position.y + u.y * 40 }, 3);
+      continue;
+    }
+    // The old rows are given up only when the character is whole again, which it becomes out of the worms' range.
+    if ((await p.check()).health < 220) {
+      const here = { ...p.position };
+      await quietly(p.go({ x: here.x + u.x * 26, y: here.y + u.y * 26 }, 3));
+      await p.wait(45, undefined, 40);
+      await quietly(p.go(here, 3));
+    }
+    await takeUp((await mine()).filter((e) => far(e, t.position) >= 17.5));
+    await quietly(p.go(stand, 1.5));
+    await setDown(front, u, LINE - line.length);
+    line = await mine();
+    if (line.length === 0) {
+      throw new Error(`no turret stands near ${at(front)}: ${last}, ${await p.have("gun-turret")} turrets, ${await p.have("firearm-magazine")} magazines`);
+    }
+  }
+  for (let s = 0; s < 60; s++) {
+    await p.wait(0.5, undefined, 4);
+    const { health } = await p.check();
+    if (health < 130) {
+      await quietly(p.go({ x: p.position.x + u.x * 26, y: p.position.y + u.y * 26 }, 2));
+      await p.wait(30, undefined, 40);
+      await quietly(p.go(stand, 2));
+    }
+    if (s % 8 === 7) {
+      line = (await mine()).filter((e) => far(e, p.position) < 9.5);
+      for (const e of line.filter((e) => (e.holds?.["firearm-magazine"] ?? 0) < 5)) {
+        await quietly(p.put(e, { "firearm-magazine": Math.min(6, await p.have("firearm-magazine")) }));
+      }
+      if (line.length < 4) {
+        await setDown(front, u, LINE - line.length);
+      }
+    }
+    const near = await enemies(t.position, 1, [t.type]);
+    const close = await enemies(front, 17, ["unit"]);
+    if (close.length === 0 && (t.type === "unit" || near.length === 0)) {
+      break;
+    }
+  }
+  const { health } = await p.check();
+  console.log(`${t.name} ${Math.round(t.position.x)},${Math.round(t.position.y)} | structures ${structures.length} units ${units.length} | turrets ${(await mine()).length}+${await p.have("gun-turret")} magazines ${await p.have("firearm-magazine")} health ${Math.round(health)}`);
+}
+await p.wait(5, undefined, 10);
+await takeUp(await mine());
+const s = await p.check();
+console.log(clock(began), "->", clock(s.tick), JSON.stringify(s.inventory));
+p.end();

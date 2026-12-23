@@ -1,0 +1,369 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { Link } from "../src/link.ts";
+import { OwnGame } from "../src/own-game.ts";
+
+/** The character as code: walks, builds, crafts and hauls through the same requests as the tools, one after another. */
+
+export interface Point { x: number; y: number }
+export type Items = Record<string, number>;
+export interface Entity { $handle: number; name: string; type: string; x: number; y: number; direction: number; status?: string; recipe?: string; made?: number; holds?: Items; fluids?: Record<string, number>; health?: number }
+/** Something that is to stand somewhere. */
+export interface Plan { name: string; x: number; y: number; direction?: number; recipe?: string; type?: string; role?: string; filters?: string[] }
+interface Task { status: string; detail?: unknown }
+
+function settings(): Record<string, string> {
+  const lines = readFileSync(join(import.meta.dirname, "..", ".env.own"), "utf8").split(/\r?\n/);
+  return Object.fromEntries(lines.filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+}
+
+export class Died extends Error {}
+
+export const at = (e: Point) => `${e.x},${e.y}`;
+export const far = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+
+export class Player {
+  readonly link: Link;
+  readonly game: OwnGame;
+  position: Point = { x: 0, y: 0 };
+  /** What stands, by place, as of the last survey and what was built since. */
+  standing = new Map<string, Entity>();
+
+  constructor() {
+    const env = settings();
+    const need = (name: string): string => {
+      const value = env[name];
+      if (value === undefined || value === "") {
+        throw new Error(`${name} is not set in .env.own`);
+      }
+      return value;
+    };
+    const port = Number(need("FACTORIO_LIVE_PORT"));
+    this.link = new Link(port);
+    this.game = new OwnGame({ install: need("FACTORIO_INSTALL"), data: need("FACTORIO_OWN_DATA"), port, window: false }, this.link);
+  }
+
+  async op<T = Record<string, unknown>>(name: string, params: Record<string, unknown> = {}, timeout = 30_000): Promise<T> {
+    for (;;) {
+      try {
+        return (await this.link.request(name, params, timeout)) as T;
+      } catch (error) {
+        const message = (error as Error).message;
+        if (message.includes("the character is dead")) {
+          throw new Died("the character died");
+        }
+        throw error;
+      }
+    }
+  }
+
+
+  /** Throws when the character died since the script began, or the script has used up the game time it was given. */
+  async check(): Promise<{ tick: number; health: number; inventory: Items; nearest_enemy?: { name: string; position: Point; distance: number } }> {
+    const state = await this.op<{ tick: number; deaths: number; health: number; inventory: Items; nearest_enemy?: { name: string; position: Point; distance: number } }>("state");
+    if (state.deaths > this.#deaths) {
+      throw new Died(`the character died (${state.deaths} deaths so far)`);
+    }
+    if (state.tick > this.#until) {
+      throw new Error(`the game time given is up at ${clock(state.tick)}`);
+    }
+    return state;
+  }
+
+  #deaths = 0;
+  #until = 0;
+
+  /** minutes is the game time the script may take before it is stopped. */
+  async begin(speed = 40, minutes = 30): Promise<void> {
+    // A character that is dead comes back ten seconds later.
+    await this.op("speed", { speed: 60, idle_after: 1, idle_speed: 0.01 });
+    let state: { tick: number; deaths: number } | undefined;
+    while (state === undefined) {
+      state = await this.op<{ tick: number; deaths: number }>("state").catch((error: Error) => { if (error instanceof Died) { return undefined; } throw error; });
+      await sleep(state === undefined ? 100 : 0);
+    }
+    this.#deaths = state.deaths;
+    this.#until = state.tick + minutes * 3600;
+    await this.op("speed", { speed, idle_after: 1, idle_speed: 0.01 });
+    this.position = (await this.op<{ position: Point }>("actor")).position;
+    await this.survey();
+  }
+
+  end(): void {
+    this.link.close();
+  }
+
+  async survey(): Promise<Entity[]> {
+    const { entities } = await this.op<{ entities: Entity[] }>("survey");
+    const list = Object.values(entities);
+    this.standing = new Map(list.map((e) => [at(e), e]));
+    return list;
+  }
+
+  async task(id: number, seconds = 600): Promise<Task> {
+    const until = Date.now() + seconds * 1000;
+    for (;;) {
+      const state = await this.op<Task>("task", { task: id });
+      if (state.status !== "running") {
+        return state;
+      }
+      if (Date.now() > until) {
+        await this.op("cancel", { task: id });
+        return { status: "timed out", detail: state };
+      }
+      await sleep(4);
+    }
+  }
+
+  async go(to: Point, within = 8, mayTakeDown = true): Promise<void> {
+    await this.watchOut();
+    if (far(this.position, to) <= within) {
+      return;
+    }
+    let result: Task = { status: "none" };
+    for (const radius of [within - 0.5, within - 0.5, Math.max(1, within - 3)]) {
+      const { task } = await this.op<{ task: number }>("walk_to", { position: to, radius });
+      result = await this.task(task);
+      this.position = (await this.op<{ position: Point }>("actor")).position;
+      if (far(this.position, to) <= within) {
+        return;
+      }
+    }
+    if (mayTakeDown && (await this.escape(to, within))) {
+      return;
+    }
+    throw new Error(`could not walk to ${at(to)}: ${JSON.stringify(result)}, at ${at(this.position)}`);
+  }
+
+  /** Shoots what has come close, before it does anything else. */
+  async watchOut(within = 22): Promise<void> {
+    const { nearest_enemy } = await this.check();
+    if (this.hunting) {
+      return;
+    }
+    if (nearest_enemy === undefined || nearest_enemy.distance > within || /spawner|worm/.test(nearest_enemy.name)) {
+      return;
+    }
+    try {
+      const { task } = await this.op<{ task: number }>("fight", { position: nearest_enemy.position, radius: 18, stop_health: 60 });
+      const end = await this.task(task, 20);
+      console.log(`  fought ${nearest_enemy.name} at ${Math.round(nearest_enemy.position.x)},${Math.round(nearest_enemy.position.y)}: ${end.status} ${JSON.stringify(end.detail)}`);
+    } catch (error) {
+      console.log("  no fight:", (error as Error).message);
+    }
+    this.position = (await this.op<{ position: Point }>("actor")).position;
+  }
+
+  /** Off when a script does its own fighting. */
+  hunting = false;
+
+  /** Taken down to get out from between buildings, and to be put back. */
+  owed: Plan[] = [];
+
+  /** Walled in by its own buildings, the character picks up the small ones nearest to it until there is a way. */
+  async escape(to: Point, within: number): Promise<boolean> {
+    const near = [...this.standing.values()].filter((e) => /inserter|chest|small-electric-pole|^pipe$/.test(e.name) && !e.name.endsWith("chest") && far(e, this.position) < 6)
+      .sort((a, b) => far(a, this.position) - far(b, this.position)).slice(0, 5);
+    for (const e of near) {
+      const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: e.$handle } });
+      await this.task(task);
+      this.standing.delete(at(e));
+      this.owed.push({ name: e.name, x: e.x, y: e.y, direction: e.direction });
+      try {
+        await this.go(to, within, false);
+        return true;
+      } catch {
+        // The next one, then.
+      }
+    }
+    return false;
+  }
+
+  /** Puts back what was taken down on the way. */
+  async settle(): Promise<void> {
+    while (this.owed.length > 0) {
+      const plan = this.owed.shift()!;
+      if (this.standing.get(at(plan))?.name !== plan.name) {
+        await this.build(plan);
+      }
+    }
+  }
+
+  async inventory(): Promise<Items> {
+    return (await this.op<{ inventory: Items }>("state")).inventory;
+  }
+
+  async have(item: string): Promise<number> {
+    return (await this.op<{ count: number }>("actor", { count: item })).count;
+  }
+
+  /** Mines by hand from nature until the count is reached. */
+  async gather(item: string, count: number, radius = 150): Promise<void> {
+    const want = (await this.have(item)) + count;
+    const skip: string[] = [];
+    const problems: string[] = [];
+    for (;;) {
+      const held = await this.have(item);
+      if (held >= want) {
+        return;
+      }
+      const { sources } = await this.op<{ sources: Record<string, { $handle: number; key: string; position: Point; resource: boolean; within: number }> }>("sources", { item, radius, skip });
+      const source = Object.values(sources)[0];
+      if (source === undefined) {
+        throw new Error(`nothing else gives ${item} within ${radius}: ${problems.slice(-4).join("; ")}`);
+      }
+      try {
+        await this.go(source.position, source.within);
+        const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: source.$handle }, ...(source.resource ? { count: want - held } : {}) });
+        const state = await this.task(task);
+        if (state.status !== "done") {
+          problems.push(JSON.stringify(state));
+          skip.push(source.key);
+        }
+      } catch (error) {
+        problems.push((error as Error).message);
+        skip.push(source.key);
+      }
+    }
+  }
+
+  /** Crafts by hand until the character holds these, making what goes into them on the way. */
+  async craft(items: Items): Promise<void> {
+    // What is made later may use up what was made before it: once more for those.
+    for (const [name, count] of [...Object.entries(items), ...Object.entries(items), ...Object.entries(items)]) {
+      const short = count - (await this.have(name));
+      if (short <= 0) {
+        continue;
+      }
+      const per = YIELD[name] ?? 1;
+      const { started } = await this.op<{ started: number }>("craft", { recipe: name, count: Math.ceil(short / per) });
+      await this.wait(7200, { crafted: true });
+      if (started < Math.ceil(short / per)) {
+        throw new Error(`crafted ${started * per} of ${short} ${name}: not enough to make more`);
+      }
+    }
+  }
+
+  /** Lets game time pass, fast. Answers what ended it. */
+  async wait(seconds: number, until?: Record<string, unknown>, speed = 1000): Promise<Task> {
+    const { tick } = await this.check();
+    for (;;) {
+      const now = (await this.check()).tick;
+      const left = seconds - (now - tick) / 60;
+      if (left <= 0) {
+        return { status: "done", detail: "the time passed" };
+      }
+      const { task } = await this.op<{ task: number }>("wait", { seconds: left, speed, until, stop_when_attacked: !this.hunting });
+      const end = await this.task(task, 3600);
+      if (end.status !== "stopped") {
+        return end;
+      }
+      // Hurt, or something was lost: whatever did it is dealt with before the wait goes on.
+      await this.watchOut(30);
+      await this.op("wait", { seconds: 1, speed: 60, stop_when_attacked: false }).then((t) => this.task((t as { task: number }).task));
+    }
+  }
+
+  async build(plan: Plan, items?: Items): Promise<Entity> {
+    await this.go(plan, 8.5);
+    const place = async () => (await this.op<{ built: Entity & { position: Point } }>("build", { item: plan.name, position: { x: plan.x, y: plan.y }, direction: plan.direction ?? 0, recipe: plan.recipe, type: plan.type, items })).built;
+    let built: Entity & { position: Point };
+    try {
+      built = await place();
+    } catch (error) {
+      // The character itself may stand in the way.
+      if (!/blocked or out of reach/.test((error as Error).message)) {
+        throw error;
+      }
+      if (far(this.position, plan) > 4) {
+        throw new Error(`${plan.name} at ${at(plan)}: ${(error as Error).message}`);
+      }
+      await this.stepAway(plan);
+      built = await place();
+    }
+    const entity: Entity = { ...built, x: built.position.x, y: built.position.y };
+    this.standing.set(at(entity), entity);
+    if (plan.filters !== undefined) {
+      await this.op("configure", { entity: { $handle: entity.$handle }, settings: { filters: plan.filters } });
+    }
+    return entity;
+  }
+
+  /** Walks a few tiles off a place, whichever side is open. */
+  async stepAway(from: Point): Promise<void> {
+    for (const [dx, dy] of [[-5, 0], [5, 0], [0, -5], [0, 5], [-7, -7], [7, 7]] as const) {
+      try {
+        await this.go({ x: from.x + dx, y: from.y + dy }, 1.5);
+        return;
+      } catch {
+        // Another side may be open.
+      }
+    }
+    throw new Error(`no way off ${at(from)}`);
+  }
+
+  /** The entities of a belt, a pipe or a line of poles between two tiles, as the game's own rules lay it. */
+  async route(item: string, from: Point, to: Point, more: Record<string, unknown> = {}): Promise<Plan[]> {
+    const { entities } = await this.op<{ entities: Record<string, { name: string; position: Point; direction?: number; type?: string }> }>("route", { item, from, to, ...more }, 60_000);
+    return Object.values(entities).map((e) => ({ name: e.name, x: e.position.x, y: e.position.y, direction: e.direction, type: e.type }));
+  }
+
+  /** Crafts what is short for a layout and builds what of it does not stand, nearest first in the order given. */
+  async ensure(layout: Plan[]): Promise<number> {
+    const todo = this.missing(layout);
+    const cost: Items = {};
+    for (const e of todo) {
+      cost[e.name] = (cost[e.name] ?? 0) + 1;
+    }
+    await this.craft(cost).catch((error: Error) => console.log(" ", error.message));
+    const held = await this.inventory();
+    for (const e of todo) {
+      if ((held[e.name] ?? 0) > 0) {
+        held[e.name]!--;
+        await this.build(e);
+      }
+    }
+    return todo.length;
+  }
+
+  /** What of a layout does not stand yet. */
+  missing(layout: Plan[]): Plan[] {
+    return layout.filter((p) => this.standing.get(at(p))?.name !== p.name);
+  }
+
+  async put(entity: Entity, items: Items, slot?: string): Promise<Items> {
+    await this.go(entity, 8.5);
+    const { put } = await this.op<{ put: Items }>("put", { entity: { $handle: entity.$handle }, items, slot });
+    return put;
+  }
+
+  async take(entity: Entity, items?: Items): Promise<Items> {
+    await this.go(entity, 8.5);
+    const { taken } = await this.op<{ taken: Items }>("take", { entity: { $handle: entity.$handle }, items });
+    return taken;
+  }
+
+  async mineEntity(entity: Entity): Promise<void> {
+    await this.go(entity, 7);
+    const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: entity.$handle } });
+    await this.task(task);
+    this.standing.delete(at(entity));
+  }
+}
+
+/** Recipes that make more than one. */
+const YIELD: Record<string, number> = { "copper-cable": 2, "transport-belt": 2, "small-electric-pole": 2, "underground-belt": 2, "pipe-to-ground": 2, "iron-stick": 2, rail: 2, concrete: 10 };
+
+export function add(total: Items, more: Items, times = 1): Items {
+  for (const [name, n] of Object.entries(more)) {
+    total[name] = (total[name] ?? 0) + n * times;
+  }
+  return total;
+}
+
+/** Game time as hours and minutes. */
+export function clock(tick: number): string {
+  const minutes = Math.floor(tick / 3600);
+  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}`;
+}

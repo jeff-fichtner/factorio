@@ -54,6 +54,20 @@ describe("machines", () => {
     await assert.rejects(call("put", { entity: chest, items: { "steel-plate": 1 } }), /not enough in the inventory/);
   });
 
+  it("lists its buildings in short, and draws the ground they stand on", async () => {
+    await call("put", { entity: chest, items: { coal: 3 } });
+    const area = { left_top: { x: 0, y: -2 }, right_bottom: { x: 12, y: 3 } };
+    const { entities } = await call("survey", { area });
+    const seen = entities.map((e: { name: string; x: number; y: number; recipe?: string; holds?: unknown }) => [e.name, e.x, e.y, e.recipe, e.holds]).sort();
+    assert.deepEqual(seen, [["assembling-machine-1", 4.5, 0.5, "iron-gear-wheel", { "iron-plate": 10 }], ["wooden-chest", 7.5, 0.5, undefined, { coal: 3 }]]);
+    await lua('for x = 2, 10 do game.surfaces.nauvis.create_entity{ name = "iron-ore", amount = 7, position = { x + 0.5, 1.5 } } end');
+    const { rows, ore } = await call("terrain", { area });
+    assert.deepEqual(rows, ["............", "...BBB......", "...BBB.B....", "..iBBBiiiii.", "............"]);
+    assert.deepEqual(ore, { "iron-ore": 63 });
+    await lua('for _, e in pairs(game.surfaces.nauvis.find_entities_filtered{ type = "resource", area = {{0, -2}, {12, 3}} }) do e.destroy() end');
+    await call("take", { entity: chest });
+  });
+
   it("joins two things with an inserter that carries from the first to the second", async () => {
     await call("build_inserter", { from: machine, to: chest });
     const inserter = await call("inspect", { position: { x: 6.5, y: 0.5 } });

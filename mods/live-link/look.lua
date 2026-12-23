@@ -176,6 +176,114 @@ return function(link)
     return out
   end
 
+  -- Every building of the force in an area, or anywhere, in short: what a player sees by walking the factory with the
+  -- details view on. What each holds is by item, all its inventories together.
+  OPS.survey = function(request)
+    local body = link.body(request)
+    local filter = { force = body.force, name = request.name, type = request.type, area = request.area }
+    local me = character_of(body)
+    local out = {}
+    for _, entity in pairs(body.surface.find_entities_filtered(filter)) do
+      if entity ~= me and entity.type ~= "character-corpse" then
+        local held = {}
+        for _, entry in ipairs(link.inventories(entity)) do
+          for name, count in pairs(link.counts(entry.inventory)) do
+            held[name] = (held[name] or 0) + count
+          end
+        end
+        local crafts = entity.prototype.crafting_categories ~= nil
+        local recipe = crafts and maybe(entity.get_recipe) or nil
+        local fluids = maybe(entity.get_fluid_contents)
+        out[#out + 1] = {
+          ["$handle"] = link.remember(entity), name = entity.name, type = entity.type, x = entity.position.x, y = entity.position.y, direction = entity.direction,
+          status = entity.status and STATUS_NAMES[entity.status] or nil, recipe = recipe and recipe.name or nil,
+          made = crafts and maybe(function() return entity.products_finished end) or nil,
+          holds = some(held), fluids = fluids and some(fluids) or nil,
+          health = entity.health and entity.health < entity.max_health and entity.health or nil,
+        }
+      end
+    end
+    return { tick = game.tick, entities = out }
+  end
+
+  -- What a tile is drawn as on the map, by what matters for building there.
+  local ORES = { ["iron-ore"] = "i", ["copper-ore"] = "c", coal = "k", stone = "s", ["crude-oil"] = "O", ["uranium-ore"] = "u" }
+
+  -- An area of the map as rows of characters, a tile each: ore by its letter, water ~, cliffs #, trees t, rocks o, own
+  -- buildings B, anything of others X, free ground a dot. Where the map is not drawn yet, a question mark.
+  OPS.terrain = function(request)
+    local body = link.body(request)
+    local surface, force = body.surface, body.force
+    local left, top = math.floor(request.area.left_top.x), math.floor(request.area.left_top.y)
+    local width, height = math.ceil(request.area.right_bottom.x) - left, math.ceil(request.area.right_bottom.y) - top
+    if width * height > 250000 then
+      error("an area of at most 250000 tiles, not " .. width * height)
+    end
+    local area = { { left, top }, { left + width, top + height } }
+    local grid = {}
+    for y = 1, height do
+      grid[y] = {}
+      for x = 1, width do
+        grid[y][x] = "."
+      end
+    end
+    local function draw(x, y, letter)
+      local row = grid[math.floor(y) - top + 1]
+      if row ~= nil and row[math.floor(x) - left + 1] ~= nil then
+        row[math.floor(x) - left + 1] = letter
+      end
+    end
+    for _, tile in pairs(surface.find_tiles_filtered{ area = area, collision_mask = "water_tile" }) do
+      draw(tile.position.x, tile.position.y, "~")
+    end
+    local ore = {}
+    for _, entity in pairs(surface.find_entities_filtered{ area = area }) do
+      local letter
+      if entity.type == "resource" then
+        letter = ORES[entity.name] or "?"
+        ore[entity.name] = (ore[entity.name] or 0) + entity.amount
+      elseif entity.type == "tree" then
+        letter = "t"
+      elseif entity.type == "cliff" then
+        letter = "#"
+      elseif entity.type == "simple-entity" then
+        letter = "o"
+      elseif entity.force == force and entity.type ~= "character" then
+        letter = "B"
+      elseif entity.force.name ~= "neutral" and entity.type ~= "character" then
+        letter = "X"
+      end
+      if entity.type == "resource" then
+        -- What stands on ore hides it, whichever of the two is found first.
+        local row = grid[math.floor(entity.position.y) - top + 1]
+        if row ~= nil and row[math.floor(entity.position.x) - left + 1] == "." then
+          draw(entity.position.x, entity.position.y, letter)
+        end
+      elseif letter == "t" then
+        draw(entity.position.x, entity.position.y, letter)
+      elseif letter ~= nil then
+        local box = entity.bounding_box
+        for y = math.floor(box.left_top.y), math.ceil(box.right_bottom.y) - 1 do
+          for x = math.floor(box.left_top.x), math.ceil(box.right_bottom.x) - 1 do
+            draw(x, y, letter)
+          end
+        end
+      end
+    end
+    local rows = {}
+    for y = 1, height do
+      for x = 1, width do
+        if (x == 1 or (left + x - 1) % 32 == 0) and not link.on_map(force, surface, { x = left + x - 1, y = top + y - 1 }) then
+          for blank = x, math.min(width, x + 31 - (left + x - 1) % 32) do
+            grid[y][blank] = "?"
+          end
+        end
+      end
+      rows[y] = table.concat(grid[y])
+    end
+    return { left = left, top = top, rows = rows, ore = some(ore) }
+  end
+
   OPS.state = function(request)
     local body = link.body(request)
     local surface, force = body.surface, body.force

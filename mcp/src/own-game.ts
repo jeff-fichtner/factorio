@@ -6,8 +6,8 @@ import { Link } from "./link.ts";
 import { factorioProcesses, type GameProcess } from "./processes.ts";
 import { readZip, writeZip } from "./zip.ts";
 
-/** Where the AI's own game lives: a data folder that is nobody else's, and the port its Live Link answers on. */
-export interface OwnGameSettings { install: string; data: string; port: number }
+/** Where the AI's own game lives: a data folder that is nobody else's, the port its Live Link answers on, and whether it may open a window. */
+export interface OwnGameSettings { install: string; data: string; port: number; window: boolean }
 
 /** The game these tools started last, kept in the data folder so that another session finds it. */
 interface Started { pid: number; created: string; save: string; window: boolean; started_at: string }
@@ -206,7 +206,15 @@ export class OwnGame {
     }
   }
 
+  /** Refuses a window that is not allowed. Asked before anything is stopped or made for it. */
+  checkWindow(window: boolean): void {
+    if (window && !this.#settings.window) {
+      throw new Error("a window is refused: the Steam version of the game signs in to Steam when it opens one, and writes player-data.json and achievements to the Steam Cloud of whoever is signed in, whatever data folder it runs in. Without a window it does not use Steam. FACTORIO_OWN_WINDOW=allow in this server's settings allows it");
+    }
+  }
+
   async start(save: string, window: boolean): Promise<Record<string, unknown>> {
+    this.checkWindow(window);
     await this.#mustBeFree();
     const file = this.#existing(save);
     this.prepare();
@@ -278,7 +286,6 @@ export class OwnGame {
       return { state: "not running", note: crashed ? "it had stopped by itself (crashed or closed by someone)" : "it was not running" };
     }
     const saved = "save_as" in unsaved ? await this.save(unsaved.save_as) : undefined;
-    // Ended at once rather than closed: a windowed game that closes writes its settings to Steam's cloud.
     await end(ours.pid);
     rmSync(this.#startedFile, { force: true });
     return { state: "not running", stopped: ours.pid, ...(saved ? { saved } : { discarded: true }) };
@@ -286,6 +293,7 @@ export class OwnGame {
 
   /** Makes a new map, starts it, gives it its character and saves it. */
   async create(game: NewGame, window: boolean): Promise<Record<string, unknown>> {
+    this.checkWindow(window);
     await this.#mustBeFree();
     const file = this.#savePath(game.name);
     if (existsSync(file)) {
@@ -387,7 +395,7 @@ export class OwnGame {
     const before = Date.now();
     const bench = join(this.#settings.data, "edit");
     rmSync(bench, { recursive: true, force: true });
-    const copy = new OwnGame({ install: this.#settings.install, data: bench, port: 0 }, this.#link);
+    const copy = new OwnGame({ install: this.#settings.install, data: bench, port: 0, window: false }, this.#link);
     copy.prepare();
     cpSync(join(this.#settings.data, "mods", "live-link"), join(bench, "mods", "live-link"), { recursive: true });
     let entries = readZip(readFileSync(source)).map((e) => ({ name: `${as}/${e.name.slice(e.name.indexOf("/") + 1)}`, data: e.data }));

@@ -9,6 +9,8 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 export interface Config {
   /** The AI's own data folder, when this server runs the AI's own game. */
   ownData?: string;
+  /** Whether the AI's own game may open a window, which writes to the Steam Cloud of whoever is signed in to Steam. */
+  ownWindow: boolean;
   /** The port the game's Lua UDP socket listens on: the number after --enable-lua-udp. */
   port: number;
   /** The game's script-output folder, where screenshots are written. */
@@ -40,6 +42,15 @@ function ownDataFolder(value: string): string {
   return folder;
 }
 
+/** A window is refused unless it is allowed in so many words, so leaving the variable out is the safe side. */
+function windowAllowed(): boolean {
+  const value = process.env["FACTORIO_OWN_WINDOW"];
+  if (value !== undefined && value !== "allow") {
+    throw new Error(`FACTORIO_OWN_WINDOW is allow, or not set at all: ${value}`);
+  }
+  return value === "allow";
+}
+
 /** Reads the configuration from the environment and fails on the first value missing or wrong. */
 export function loadConfig(): Config {
   const portText = required("FACTORIO_LIVE_PORT");
@@ -57,12 +68,12 @@ export function loadConfig(): Config {
   }
   if (process.env["FACTORIO_OWN_DATA"] !== undefined) {
     const ownData = ownDataFolder(required("FACTORIO_OWN_DATA"));
-    return { ownData, port, scriptOutput: join(ownData, "script-output"), install, library, mods: join(ownData, "mods") };
+    return { ownData, ownWindow: windowAllowed(), port, scriptOutput: join(ownData, "script-output"), install, library, mods: join(ownData, "mods") };
   }
   const scriptOutput = required("FACTORIO_SCRIPT_OUTPUT");
   const mods = required("FACTORIO_MODS");
   if (!existsSync(join(mods, "live-link", "info.json"))) {
     throw new Error(`FACTORIO_MODS has no live-link mod folder: ${mods}`);
   }
-  return { port, scriptOutput, install, library, mods };
+  return { ownWindow: false, port, scriptOutput, install, library, mods };
 }

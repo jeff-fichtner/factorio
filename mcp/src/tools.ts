@@ -20,7 +20,7 @@ const link = new Link(config.port);
 const library = new Library(config.library);
 const dataStage = new DataStage(config.mods);
 
-const game = config.ownData === undefined ? undefined : new OwnGame({ install: config.install, data: config.ownData, port: config.port }, link);
+const game = config.ownData === undefined ? undefined : new OwnGame({ install: config.install, data: config.ownData, port: config.port, window: config.ownWindow }, link);
 
 const server = new McpServer({ name: "factorio-live", version: "0.2.0" });
 

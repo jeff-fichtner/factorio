@@ -11,7 +11,7 @@ export function registerOwnGameTools(context: ToolContext, game: OwnGame | undef
     }
     return game;
   };
-  const window = z.boolean().describe("true opens the game in a window, muted, where pictures can be taken; false runs it without one, faster");
+  const window = z.boolean().describe("false runs the game without a window, faster. true opens one, muted, where pictures can be taken; refused unless this server's settings allow it, because a window writes to Steam Cloud");
   const name = z.string().describe("A save's name, without .zip");
   const unsaved = {
     save_as: z.string().optional().describe("Save the running game under this name first"),
@@ -56,6 +56,7 @@ export function registerOwnGameTools(context: ToolContext, game: OwnGame | undef
     description: "Changes to another save: stops the running game, after saving it or discarding it, and starts on the save.",
     inputSchema: { save: name, window, ...unsaved },
   }, async ({ save, window, ...args }) => {
+    own().checkWindow(window);
     await own().stop(unsavedOf(args));
     return loaded(await own().start(save, window));
   });
@@ -74,6 +75,7 @@ export function registerOwnGameTools(context: ToolContext, game: OwnGame | undef
     description: "Saves the running game, stops it and starts it again on that save, with or without a window: also how to change between the two.",
     inputSchema: { save_as: z.string(), window },
   }, async ({ save_as, window }) => {
+    own().checkWindow(window);
     await own().stop({ save_as });
     return loaded(await own().start(save_as, window));
   });

@@ -706,8 +706,10 @@ export class Factory {
 
   /** Builds as much of a layout as its makings allow, in its order. Answers what the next piece lacks, or nothing when it is whole. */
   async buildSome(layout: Plan[]): Promise<Items> {
+    // Medium poles reach further and take no wood, which on this map lies among the nests.
+    const pole = (await this.researched()).has("electric-energy-distribution-1") ? "medium-electric-pole" : "small-electric-pole";
     for (;;) {
-      const todo = this.p.missing(layout);
+      const todo = this.p.missing(layout).map((e) => (e.name === "small-electric-pole" ? { ...e, name: pole } : e));
       if (todo.length === 0) {
         return {};
       }

@@ -518,7 +518,7 @@ export class Player {
 }
 
 /** What does the work of a thing as well: it is not taken down for it. */
-const BETTER: Record<string, string> = { "stone-furnace": "steel-furnace", "assembling-machine-1": "assembling-machine-2" };
+const BETTER: Record<string, string> = { "stone-furnace": "steel-furnace", "assembling-machine-1": "assembling-machine-2", "small-electric-pole": "medium-electric-pole" };
 
 /** Recipes that make more than one. */
 const YIELD: Record<string, number> = { "copper-cable": 2, "transport-belt": 2, "small-electric-pole": 2, "underground-belt": 2, "pipe-to-ground": 2, "iron-stick": 2, rail: 2, concrete: 10 };

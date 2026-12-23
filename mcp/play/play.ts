@@ -50,7 +50,12 @@ async function recover(): Promise<void> {
   const { entities } = await p.op<{ entities: Record<string, Entity & { position: Point }> }>("find", { near: p.position, radius: 400, type: "character-corpse", limit: 20 });
   const bags = Object.values(entities).sort((a, b) => far(a.position, p.position) - far(b.position, p.position));
   console.log(`  up again, ${bags.length} bags`);
+  const late = (await f.researched()).has("chemical-science-pack");
   for (const bag of bags) {
+    // Medium biters roam between the nests by then, and the walk costs more than a bag holds.
+    if (late && !(bag.position.x > -90 && bag.position.x < 140 && bag.position.y > -55 && bag.position.y < 120)) {
+      continue;
+    }
     const foes = await p.op<{ entities: Record<string, unknown> }>("find", { near: bag.position, radius: 30, force: "enemy", limit: 20 });
     if (Object.keys(foes.entities).length > 3) {
       console.log(`  a bag at ${Math.round(bag.position.x)},${Math.round(bag.position.y)} is left: enemies stand round it`);
@@ -250,7 +255,9 @@ async function step(): Promise<boolean> {
   // Power, coal and metal that stood and are gone come before any nest: it may be the pole that everything hangs on. A lost turret does not:
   // the nest is what took it.
   const broken = stage?.plan !== undefined && /^(power|coal|boiler|iron|copper)/.test(stage.name) && !/again/.test(stage.name) && upTo.slice(upTo.indexOf(stage) + 1).some((s) => s.plan !== undefined && s.plan.some((e) => e.after === undefined && e.change !== true) && isDone(s));
-  if (!forRounds && sweeping.length > 0 && (!broken || f.tick - lastSweep > 60 * 3600)) {
+  // A kit is a thousand plates: it goes out from plenty, not from what repairs need.
+  const plenty = !done.has("chemical-science-pack") || (f.stock(await p.inventory())["iron-plate"] ?? 0) > 6000;
+  if (!forRounds && plenty && sweeping.length > 0 && (!broken || f.tick - lastSweep > 60 * 3600)) {
     // What the kit lacks may wait for what a stage repairs, so building goes on beside it.
     const kit = await sweep(sweeping, done.has("chemical-science-pack") ? LATE_KIT : KIT);
     if (Object.keys(kit).length === 0) {

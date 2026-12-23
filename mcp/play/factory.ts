@@ -95,7 +95,8 @@ export class Factory {
   }
 
   async look(): Promise<Entity[]> {
-    this.#all = await this.p.survey();
+    // An outpost's chests are not the factory's stores: it takes a trip to get to them.
+    this.#all = (await this.p.survey()).filter(near);
     return this.#all;
   }
 

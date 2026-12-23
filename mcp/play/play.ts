@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GameError } from "../src/link.ts";
 import { clearNest } from "./clear.ts";
+import { trip } from "./outpost.ts";
 import { Factory, neededFor, near } from "./factory.ts";
 import { burners } from "./opening.ts";
 import { add, clock, Died, far, Player, type Entity, type Items, type Point } from "./player.ts";
@@ -247,6 +248,15 @@ async function step(): Promise<boolean> {
   }
   if (last !== undefined && upTo.every(isDone)) {
     return true;
+  }
+  // The home patch is dug out: plates come from the outpost, once what brings power and coal stands.
+  if (starved && done.has("production-science-pack") && !/^(power|coal|boiler)/.test(stage?.name ?? "") && (f.stock(await p.inventory()).coal ?? 0) > 1500) {
+    say("to the outpost for iron");
+    f.keep = {};
+    await trip(p, f);
+    changed = f.tick;
+    say(`back with ${await p.have("iron-plate")} plates`);
+    return false;
   }
   let lacking: Items = {};
   const all = [...p.standing.values()];

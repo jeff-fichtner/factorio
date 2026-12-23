@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { cost, type LayoutEntity, type Point } from "./library.ts";
-import { text, type ToolContext } from "./tool-context.ts";
+import { text, type RunState, type ToolContext } from "./tool-context.ts";
 
 /** What a player does with their hands, as tools: each acts through the character, in reach, from its inventory. */
 
@@ -214,7 +214,8 @@ export function registerPlayerTools(context: ToolContext): void {
       underground: z.boolean().optional().describe("false keeps it on the surface"), dry_run: z.boolean().optional(), wait: buildWait,
     },
   }, async ({ dry_run, wait, ...args }) => {
-    const { entities } = (await link.request("route", args, 60_000)) as { entities: Placeable[] };
+    // The game writes an empty list as {}: poles that already reach need no more.
+    const entities = Object.values(((await link.request("route", args, 60_000)) as { entities: Placeable[] | Record<string, Placeable> }).entities);
     if (dry_run) {
       return text({ cost: cost(entities), entities });
     }
@@ -379,9 +380,9 @@ export function registerPlayerTools(context: ToolContext): void {
     if (action === "start" && (name === undefined || fair === undefined)) {
       throw new Error("start needs name and fair");
     }
-    const state = (await link.request("run", { action, name, fair })) as { name: string; fair: boolean };
+    const state = (await link.request("run", { action, name, fair })) as RunState;
     if (action !== "status") {
-      await context.recordRun(action === "start" ? "started" : "ended", state);
+      context.recordRun(action === "start" ? "started" : "ended", state);
     }
     return text(state);
   });

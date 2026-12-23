@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -54,5 +55,27 @@ describe("reloading the tools in a running session", () => {
     await assert.rejects(tool(client, "reload"), /half-written/);
     assert.deepEqual(await tool(client, "hello"), { said: "hi" });
     writeFileSync(file(), source);
+  });
+
+  it("ends with the session though a call was cancelled", async () => {
+    // Connected to a person's game that is not there, a ping waits ten seconds for its answer.
+    const { FACTORIO_OWN_DATA: _, ...env } = process.env;
+    mkdirSync(join(folder, "mods", "live-link"), { recursive: true });
+    writeFileSync(join(folder, "mods", "live-link", "info.json"), "{}");
+    const server = spawn(process.execPath, [join(folder, "mcp", "src", "server.ts")], {
+      env: { ...env, FACTORIO_LIVE_PORT: "34997", FACTORIO_INSTALL: join(folder, "install"), FACTORIO_LIBRARY: join(folder, "library"), FACTORIO_SCRIPT_OUTPUT: folder, FACTORIO_MODS: join(folder, "mods") }, stdio: ["pipe", "pipe", "ignore"],
+    });
+    const say = (message: object) => server.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+    const greeted = new Promise((done) => server.stdout.once("data", done));
+    say({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } } });
+    await greeted;
+    say({ method: "notifications/initialized" });
+    say({ id: 2, method: "tools/call", params: { name: "ping", arguments: {} } });
+    say({ method: "notifications/cancelled", params: { requestId: 2 } });
+    const ended = new Promise<boolean>((done) => server.on("exit", () => done(true)));
+    server.stdin.end();
+    const inTime = await Promise.race([ended, new Promise<boolean>((done) => setTimeout(() => done(false), 5_000))]);
+    server.kill();
+    assert.equal(inTime, true);
   });
 });

@@ -8,7 +8,8 @@ One server serves one game, of one of two kinds:
 - **A game a person starts.** The server connects to it and never starts or stops it.
 - **The AI's own game.** The server starts, stops, saves and loads it, in a data folder of its own that
   shares nothing with a person's game: other saves, other mods, other settings, another port. It
-  stops only the process it started, known by its id, its start time and its data folder.
+  stops only the process it started, known by its id, its start time and its data folder. It asks nothing of
+  a game it did not start: its port must be free when it starts one, and no request goes out while none is up.
 
 ## Settings
 The server stops at start, naming the one missing.

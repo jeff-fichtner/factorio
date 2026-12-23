@@ -202,5 +202,5 @@ The throwaway reader and drive-test mods and the test client are in `out/`, not 
   into the game's mods folder; the server's `.env` has the library and mods folders.
 - 2026-12-23: step 6 built. From nothing running, one session made a new game, played 15 minutes of it fairly (mined,
   smelted, crafted, built steam power, a lab and an assembler, researched automation), saved, stopped, started again and
-  went on, in 40 s. 70 tests pass. The one windowed run changed Jeff's Steam Cloud. Live Link 0.3.0, not yet copied into
+  went on, in 40 s. 82 tests pass. The one windowed run changed Jeff's Steam Cloud. Live Link 0.3.0, not yet copied into
   the game's mods folder.

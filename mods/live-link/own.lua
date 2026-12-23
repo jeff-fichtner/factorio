@@ -120,7 +120,7 @@ return function(link)
       return { character = describe(own(), 1), how = "already here" }
     end
     if storage.own_died ~= nil then
-      error("the character is dead and comes back at tick " .. storage.own_died + RESPAWN_TICKS)
+      return { how = "dead, and comes back at tick " .. storage.own_died.tick + RESPAWN_TICKS }
     end
     for _, player in pairs(game.connected_players) do
       if player.character ~= nil then
@@ -253,6 +253,8 @@ return function(link)
       return "instant builds at no cost"
     elseif request.character ~= nil and resolve(request.character) ~= own() then
       return "only the run's own character may act"
+    elseif request.player ~= nil and (own() == nil or own().player == nil or own().player.index ~= request.player) then
+      return "only the run's own character may act, not player " .. tostring(request.player)
     end
     return nil
   end
@@ -276,16 +278,20 @@ return function(link)
   end
 
   local function prototypes_in_force()
-    return { mods = script.active_mods, data_changes = link.data_changes() }
+    return { mods = script.active_mods, data_changes = link.data_changes(), data_change_codes = link.data_change_codes() }
+  end
+
+  local function seed()
+    return game.surfaces[1].map_gen_settings.seed
   end
 
   local function run_state()
     local run = storage.run
     if run == nil then
-      return { on = false, ended = storage.runs or {}, beyond_a_player = storage.beyond or {} }
+      return { on = false, seed = seed(), tick = game.tick, ended = storage.runs or {}, beyond_a_player = storage.beyond or {} }
     end
     return {
-      on = true, name = run.name, fair = run.fair, started_tick = run.started_tick, tick = game.tick,
+      on = true, name = run.name, fair = run.fair, seed = seed(), started_tick = run.started_tick, tick = game.tick,
       deaths = (storage.deaths or 0) - run.deaths_before, refused = run.refused, before = run.before,
       changed = run.changed, prototypes = run.prototypes, console_command_used = game.console_command_used,
       rockets_launched = game.forces.player.rockets_launched, ended = storage.runs or {},
@@ -414,6 +420,11 @@ return function(link)
     return next(want) ~= nil
   end
 
+  -- The speed a wait ran at ends with it, however it ends.
+  link.end_wait = function(task)
+    game.speed = storage.pace and storage.pace.speed or task.speed_before
+  end
+
   STEP.wait = function(task)
     local tick = game.tick
     local stop, why = nil, nil
@@ -436,7 +447,7 @@ return function(link)
       task.health = body and body.health or 0
     end
     if stop ~= nil then
-      game.speed = storage.pace and storage.pace.speed or task.speed_before
+      link.end_wait(task)
       link.finish(task, stop, { why = why, ticks = tick - task.started_tick })
     end
   end
@@ -445,6 +456,16 @@ return function(link)
     local want = resolve(request["until"] or {})
     if want.research ~= nil and game.forces.player.technologies[want.research] == nil then
       error("no technology named " .. want.research)
+    end
+    for _, items in pairs{ want.have or {}, want.holds or {} } do
+      for name in pairs(items) do
+        if prototypes.item[name] == nil then
+          error("no item named " .. name)
+        end
+      end
+    end
+    if want.holds ~= nil and want.entity == nil then
+      error("holds needs the entity that is to hold them")
     end
     local task = link.new_task("wait")
     task.until_tick = game.tick + math.max(1, math.floor(request.seconds * 60))

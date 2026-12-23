@@ -105,7 +105,7 @@ function freshLibrary(data: string): string {
 }
 
 /** The MCP server with a game of its own to start and stop, in an empty data folder, on a port nothing listens on. */
-export async function connectOwnGame(name: string): Promise<{ client: Client; data: string }> {
+export async function connectOwnGame(name: string): Promise<{ client: Client; data: string; port: number }> {
   const data = testData(name);
   rmSync(data, { recursive: true, force: true });
   const port = await new Promise<number>((done) => {
@@ -121,7 +121,7 @@ export async function connectOwnGame(name: string): Promise<{ client: Client; da
     args: [resolve(import.meta.dirname, "..", "src", "server.ts")],
     env: { ...env, FACTORIO_LIVE_PORT: String(port), FACTORIO_INSTALL: required("FACTORIO_INSTALL"), FACTORIO_LIBRARY: freshLibrary(data), FACTORIO_OWN_DATA: data } as Record<string, string>,
   }));
-  return { client, data };
+  return { client, data, port };
 }
 
 /** The MCP server, as Claude Code runs it, connected to a test game, with a fresh copy of the repo's library. */

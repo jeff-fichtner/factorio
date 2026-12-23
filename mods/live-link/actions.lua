@@ -196,6 +196,8 @@ return function(link)
     end
   end
 
+  link.give_back = give_back
+
   link.set_recipe = function(body, entity, name)
     local recipe = known_recipe(entity.force, name)
     local categories = entity.prototype.crafting_categories
@@ -459,7 +461,7 @@ return function(link)
       storage.used[request.item] = game.tick
       return { used = request.item, health = body.health }
     end
-    if action.type ~= "throw" then
+    if action.type ~= "throw" and action.type ~= "destroy-cliffs" then
       error(request.item .. " works through a remote (" .. action.type .. "), which this does not do")
     end
     if request.position == nil then
@@ -524,8 +526,9 @@ return function(link)
     end
     if task.target == nil or not task.target.valid or game.tick % 15 == 0 then
       local found = body.surface.find_nearest_enemy{ position = body.position, max_distance = task.radius, force = body.force }
-      if found ~= nil and distance(found.position, task.center) > task.radius then
-        found = nil
+      if found == nil or distance(found.position, task.center) > task.radius then
+        -- None near the character: the nearest to the middle of the area is walked to.
+        found = body.surface.find_nearest_enemy{ position = task.center, max_distance = task.radius, force = body.force }
       end
       if found ~= task.target then
         task.route, task.asked = nil, nil
@@ -560,8 +563,7 @@ return function(link)
     if task.route == nil then
       if task.asked == nil then
         link.ask_path(task, body, target.position, range - 3)
-        task.asked = game.tick
-      elseif game.tick - task.asked > 600 then
+      elseif game.tick - task.asked.tick > 600 then
         finish(task, "failed", { reason = "no way to " .. target.name, position = target.position })
       end
       return
@@ -601,6 +603,12 @@ return function(link)
     end
     if found == nil then
       error("no repair pack in the inventory")
+    end
+    -- One pair of hands: a new repair takes over from the one under way.
+    for _, other in pairs(storage.tasks) do
+      if other.kind == "repair" and other.status == "running" and other.actor == body then
+        finish(other, "cancelled")
+      end
     end
     local task = new_task("repair", body)
     task.entity, task.tool = entity, found
@@ -681,7 +689,6 @@ return function(link)
     -- Half of how close counts as arrived is the path's to miss by, half the driver's.
     task.radius = (request.radius or 4) / 2
     link.ask_path(task, vehicle, task.goal, task.radius)
-    task.asked = game.tick
     return { task = task.id }
   end
 
@@ -698,7 +705,7 @@ return function(link)
     end
     if task.route == nil then
       ride("braking", "straight")
-      if game.tick - task.asked > 600 then
+      if game.tick - task.asked.tick > 600 then
         finish(task, "failed", "no path found within 10 seconds")
       end
       return

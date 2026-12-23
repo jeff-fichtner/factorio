@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createSocket } from "node:dgram";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Link } from "./link.ts";
@@ -9,8 +10,11 @@ import { readZip, writeZip } from "./zip.ts";
 /** Where the AI's own game lives: a data folder that is nobody else's, the port its Live Link answers on, and whether it may open a window. */
 export interface OwnGameSettings { install: string; data: string; port: number; window: boolean }
 
-/** The game these tools started last, kept in the data folder so that another session finds it. */
-interface Started { pid: number; created: string; save: string; window: boolean; started_at: string }
+/** The game these tools started last, written down in the data folder as it starts, so that another session finds it. */
+interface Started { pid: number; save: string; window: boolean; started_at: string }
+
+/** How long after the moment written down a process may have begun and still be the one started then. */
+const STARTED_WITHIN_MS = 10_000;
 
 export interface NewGame {
   name: string;
@@ -40,6 +44,17 @@ export class OwnGame {
   constructor(settings: OwnGameSettings, link: Link) {
     this.#settings = settings;
     this.#link = link;
+    link.mayAsk = () => {
+      if (!this.isUp()) {
+        throw new Error("the AI's own game is not running: start_game starts a save, new_game makes one");
+      }
+    };
+  }
+
+  /** Whether the game these tools started last is still there. */
+  isUp(): boolean {
+    const started = this.#started();
+    return started !== undefined && isUp(started.pid);
   }
 
   get #configFile(): string { return join(this.#settings.data, "config", "config.ini"); }
@@ -49,6 +64,13 @@ export class OwnGame {
   get #exe(): string { return join(this.#settings.install, "bin", "x64", "factorio.exe"); }
 
   // The data folder ---------------------------------------------------------------------------
+
+  /** Prepares a data folder no game has run in yet. */
+  prepareNew(): void {
+    if (!existsSync(join(this.#settings.data, "mods", "live-link"))) {
+      this.prepare();
+    }
+  }
 
   /** Writes what the game reads from its data folder at start: its config, the mods it runs, how it hosts. */
   prepare(): void {
@@ -86,7 +108,10 @@ export class OwnGame {
     const all = await factorioProcesses();
     const started = this.#started();
     const here = all.filter((p) => this.#isHere(p));
-    const ours = here.find((p) => started !== undefined && p.pid === started.pid && p.created === started.created);
+    const ours = here.find((p) => {
+      const after = started === undefined ? NaN : Date.parse(p.created) - Date.parse(started.started_at);
+      return p.pid === started?.pid && after > -1_000 && after < STARTED_WITHIN_MS;
+    });
     return { ours, stranger: here.find((p) => p !== ours), others: all.filter((p) => !here.includes(p)), started };
   }
 
@@ -133,6 +158,11 @@ export class OwnGame {
     return file;
   }
 
+  /** Fails when there is no save of that name. Asked before anything is stopped for it. */
+  checkSave(name: string): void {
+    this.#existing(name);
+  }
+
   /** The saves in this data folder, newest first. */
   saves(): { name: string; megabytes: number; saved_at: string }[] {
     if (!existsSync(this.#saves)) {
@@ -167,9 +197,11 @@ export class OwnGame {
       throw new Error(`a save named ${name} exists and is not the one being played; pass replace to write over it`);
     }
     const before = Date.now();
+    // A window saves under a name of its own, which no file has: only a file of the save's own name can be there already.
+    const old = stamp(file);
     const answer = (await this.#link.request("save", { name })) as { file: string; tick: number };
     const written = join(this.#saves, answer.file);
-    await this.#whole(written, before);
+    await this.#whole(written, written === file ? old : undefined);
     if (written !== file) {
       renameSync(written, file);
     }
@@ -177,14 +209,14 @@ export class OwnGame {
     return { name, tick: answer.tick, seconds: (Date.now() - before) / 1000 };
   }
 
-  /** Waits until a save written after a moment is complete: it opens as a zip and has stopped growing. */
-  async #whole(file: string, after: number): Promise<void> {
+  /** Waits until a save is written anew, over the file whose stamp old is, and complete: it opens as a zip and has stopped growing. */
+  async #whole(file: string, old: number | undefined): Promise<void> {
     const until = Date.now() + 120_000;
     let size = -1;
     while (Date.now() < until) {
       if (existsSync(file)) {
         const stat = statSync(file);
-        if (stat.mtimeMs >= after - 2_000 && stat.size === size && opens(file)) {
+        if (stat.mtimeMs !== old && stat.size === size && opens(file)) {
           return;
         }
         size = stat.size;
@@ -204,6 +236,16 @@ export class OwnGame {
     if (stranger !== undefined) {
       throw new Error(`a game these tools did not start runs in this data folder (pid ${stranger.pid}); they will not stop it`);
     }
+    // A game that was just stopped lets go of its port a moment after its process is gone.
+    const until = Date.now() + 3_000;
+    let free = await isFree(this.#settings.port);
+    while (!free && Date.now() < until) {
+      await sleep(100);
+      free = await isFree(this.#settings.port);
+    }
+    if (!free) {
+      throw new Error(`something else listens on port ${this.#settings.port}, which may be a person's game: give this server a FACTORIO_LIVE_PORT of its own`);
+    }
   }
 
   /** Refuses a window that is not allowed. Asked before anything is stopped or made for it. */
@@ -222,13 +264,7 @@ export class OwnGame {
     const args = window
       ? ["--load-game", file, "--disable-audio", "--window-size", "1600x900", "--disable-migration-window"]
       : ["--start-server", file, "--server-settings", join(this.#settings.data, "server-settings.json"), "--bind", "127.0.0.1:0"];
-    const pid = this.#launch(args, window);
-    const mine = (await factorioProcesses()).find((p) => p.pid === pid);
-    if (mine === undefined) {
-      throw new Error(`the game stopped as it started:\n${this.#lastLines(15).join("\n")}`);
-    }
-    const started: Started = { pid, created: mine.created, save, window, started_at: new Date().toISOString() };
-    writeFileSync(this.#startedFile, JSON.stringify(started, null, 2));
+    const pid = this.#launch(args, window, save);
     let ping: unknown;
     let character: unknown;
     try {
@@ -242,10 +278,11 @@ export class OwnGame {
     return { state: "running", pid, save, window, seconds: (Date.now() - before) / 1000, game: ping, character };
   }
 
-  #launch(args: string[], window: boolean): number {
+  #launch(args: string[], window: boolean, save: string): number {
     // A log of an earlier start would be read as this one's.
     rmSync(join(this.#settings.data, "factorio-current.log"), { force: true });
     const output = openSync(this.#outputFile, "w");
+    const started_at = new Date().toISOString();
     const game = spawn(this.#exe, ["--config", this.#configFile, ...args, "--enable-lua-udp", String(this.#settings.port)], {
       detached: true, windowsHide: !window, stdio: ["ignore", output, output],
       env: window ? { ...process.env, SteamAppId: STEAM_APP_ID, SteamGameId: STEAM_APP_ID } : process.env,
@@ -255,6 +292,8 @@ export class OwnGame {
       throw new Error(`the game could not be started: ${this.#exe}`);
     }
     game.unref();
+    const started: Started = { pid: game.pid, save, window, started_at };
+    writeFileSync(this.#startedFile, JSON.stringify(started, null, 2));
     return game.pid;
   }
 
@@ -321,22 +360,24 @@ export class OwnGame {
     const made = (Date.now() - before) / 1000;
     // The character begins without a window, where the game's opening scene and message have no one to wait for.
     const args2 = ["--start-server", file, "--server-settings", join(this.#settings.data, "server-settings.json"), "--bind", "127.0.0.1:0"];
-    const pid = this.#launch(args2, false);
+    const pid = this.#launch(args2, false, game.name);
     try {
       await this.#answers(pid);
       if (game.map_settings !== undefined) {
         await this.#link.request("rules", { map_settings: game.map_settings });
       }
       await this.#link.request("own_character");
-      const now = Date.now();
+      const made = stamp(file);
       await this.#link.request("save", { name: game.name });
-      await this.#whole(file, now);
+      await this.#whole(file, made);
     } catch (error) {
       await end(pid);
+      rmSync(this.#startedFile, { force: true });
       rmSync(file, { force: true });
       throw error;
     }
     await end(pid);
+    rmSync(this.#startedFile, { force: true });
     const started = await this.start(game.name, window);
     const situation = (await this.#link.request("situation")) as { seed: number };
     return { ...started, seed: situation.seed, seconds_to_make: made, seconds: (Date.now() - before) / 1000 };
@@ -393,9 +434,12 @@ export class OwnGame {
       throw new Error(`a save named ${as} exists already: an edit is written as a new save`);
     }
     const before = Date.now();
-    const bench = join(this.#settings.data, "edit");
-    rmSync(bench, { recursive: true, force: true });
-    const copy = new OwnGame({ install: this.#settings.install, data: bench, port: 0, window: false }, this.#link);
+    this.prepareNew();
+    const bench = mkdtempSync(join(this.#settings.data, "edit-"));
+    // Its port is any free one, read from its log, and reached by a link of its own.
+    const unused = new Link(0);
+    const copy = new OwnGame({ install: this.#settings.install, data: bench, port: 0, window: false }, unused);
+    unused.close();
     copy.prepare();
     cpSync(join(this.#settings.data, "mods", "live-link"), join(bench, "mods", "live-link"), { recursive: true });
     let entries = readZip(readFileSync(source)).map((e) => ({ name: `${as}/${e.name.slice(e.name.indexOf("/") + 1)}`, data: e.data }));
@@ -410,7 +454,7 @@ export class OwnGame {
     }
     const file = join(bench, "saves", `${as}.zip`);
     writeFileSync(file, writeZip(entries));
-    const pid = copy.#launch(["--start-server", file, "--server-settings", join(bench, "server-settings.json"), "--bind", "127.0.0.1:0"], false);
+    const pid = copy.#launch(["--start-server", file, "--server-settings", join(bench, "server-settings.json"), "--bind", "127.0.0.1:0"], false, as);
     let link: Link | undefined;
     try {
       link = new Link(await copy.#portFromLog(pid));
@@ -421,9 +465,9 @@ export class OwnGame {
       let result: unknown;
       if (change.code !== undefined) {
         result = await link.request("lua", { code: change.code }, 60_000);
-        const now = Date.now();
+        const unedited = stamp(file);
         await link.request("save", { name: as });
-        await copy.#whole(file, now);
+        await copy.#whole(file, unedited);
       }
       copyFileSync(file, target);
       return { save: as, from: name, seconds: (Date.now() - before) / 1000, ...(change.code !== undefined ? { result } : {}) };
@@ -449,6 +493,20 @@ export class OwnGame {
     }
     throw new Error("the game did not load the changed save within 60 s");
   }
+}
+
+/** When a file was last written, to tell a new writing from the old. */
+function stamp(file: string): number | undefined {
+  return existsSync(file) ? statSync(file).mtimeMs : undefined;
+}
+
+/** Whether nothing on this computer listens on a UDP port. */
+function isFree(port: number): Promise<boolean> {
+  return new Promise((done, failed) => {
+    const socket = createSocket("udp4");
+    socket.once("error", (error: NodeJS.ErrnoException) => (error.code === "EADDRINUSE" ? done(false) : failed(error)));
+    socket.bind(port, "127.0.0.1", () => socket.close(() => done(true)));
+  });
 }
 
 function isPlain(path: string): boolean {

@@ -293,6 +293,7 @@ end
 local STEP = {}
 
 -- Asks the game's pathfinder for a way for a body (a character or a vehicle); task.route holds it once found.
+-- task.asked is the question last put, with the tick of its first asking; an answer to an earlier one is dropped.
 link.ask_path = function(task, body, goal, radius)
   local request = body.surface.request_path{
     bounding_box = body.prototype.collision_box,
@@ -305,7 +306,7 @@ link.ask_path = function(task, body, goal, radius)
     pathfind_flags = { cache = false },
   }
   task.next = 1
-  task.asked = { body = body, goal = goal, radius = radius }
+  task.asked = { id = request, body = body, goal = goal, radius = radius, tick = game.tick }
   storage.path_requests[request] = task.id
 end
 
@@ -408,6 +409,12 @@ local OPS = {}
 local function data_changes()
   local record = prototypes.mod_data["live-link-changes"]
   return record and record.data.names or {}
+end
+
+-- The same with their code, so that a change rewritten under its old name shows.
+link.data_change_codes = function()
+  local record = prototypes.mod_data["live-link-changes"]
+  return record and record.data.codes or {}
 end
 
 OPS.ping = function()
@@ -1031,6 +1038,9 @@ OPS.cancel = function(request)
   if task.actor ~= nil and task.actor.valid then
     link.let_go(task.actor)
   end
+  if task.kind == "wait" and task.status == "running" then
+    link.end_wait(task)
+  end
   finish(task, "cancelled")
   return { id = task.id, status = task.status }
 end
@@ -1124,13 +1134,15 @@ script.on_event(defines.events.on_script_path_request_finished, function(event)
   end
   storage.path_requests[event.id] = nil
   local task = storage.tasks[id]
-  if task == nil or task.status ~= "running" then
+  if task == nil or task.status ~= "running" or task.asked == nil or task.asked.id ~= event.id then
     return
   end
   if event.path == nil then
     -- A busy pathfinder is asked again; the task's own time limit ends that.
-    if event.try_again_later and task.asked.body.valid then
-      link.ask_path(task, task.asked.body, task.asked.goal, task.asked.radius)
+    local asked = task.asked
+    if event.try_again_later and asked.body.valid then
+      link.ask_path(task, asked.body, asked.goal, asked.radius)
+      task.asked.tick = asked.tick
     else
       finish(task, "failed", "no path")
     end

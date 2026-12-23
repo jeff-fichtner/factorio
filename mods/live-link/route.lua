@@ -97,6 +97,39 @@ return function(link)
       error("the last tile " .. to.x .. "," .. to.y .. " is not free")
     end
     local reach = under and under.max_underground_distance or 0
+    -- The underground piece of the same kind on a tile, lying along a direction's line, or false.
+    local pieces = {}
+    local function piece_at(x, y, d)
+      local key = x .. "," .. y .. "," .. d % 8
+      if pieces[key] == nil then
+        local found = surface.find_entities_filtered{ name = under.name, position = { x + 0.5, y + 0.5 }, force = force, limit = 1 }[1]
+        pieces[key] = found ~= nil and found.direction % 8 == d % 8 and found or false
+      end
+      return pieces[key]
+    end
+    -- Whether a piece goes underground towards a direction.
+    local function goes(piece, d)
+      if is_pipe then
+        return piece.direction == OPPOSITE[d]
+      end
+      return (piece.belt_to_ground_type == "input") == (piece.direction == d)
+    end
+    -- How far off the nearest piece on one side is, if it goes underground back this way.
+    local function facing(x, y, step)
+      for far = 1, reach do
+        local piece = piece_at(x + step.x * far, y + step.y * far, step.d)
+        if piece then
+          return goes(piece, OPPOSITE[step.d]) and far or nil
+        end
+      end
+      return nil
+    end
+    -- An underground joins the nearest piece that faces it. One set between two that are joined parts them.
+    local function parts_a_pair(x, y, step)
+      local ahead = facing(x, y, step)
+      local behind = ahead and facing(x, y, { x = -step.x, y = -step.y, d = OPPOSITE[step.d] })
+      return behind ~= nil and behind ~= false and ahead + behind <= reach
+    end
     local best, heap, visited = {}, {}, 0
     local function guess(x, y)
       return math.abs(x - to.x) + math.abs(y - to.y)
@@ -130,10 +163,13 @@ return function(link)
               visit(x, y, step.d, node.g + (straight and 1 or 1.2), node, nil)
             end
             -- An underground goes in where the line stands now, so that tile must not be one's end already.
-            if straight and not node.hop and node.parent ~= nil or (straight and node.parent == nil) then
+            if straight and not node.hop and reach > 0 and not parts_a_pair(node.x, node.y, step) then
               for far = 2, reach do
                 local ux, uy = node.x + step.x * far, node.y + step.y * far
-                if can_place(ux, uy) then
+                if piece_at(ux - step.x, uy - step.y, step.d) then
+                  break
+                end
+                if can_place(ux, uy) and not parts_a_pair(ux, uy, step) then
                   visit(ux, uy, step.d, node.g + far + 4, node, far)
                 end
               end
@@ -190,11 +226,12 @@ return function(link)
       return best, far
     end
     local out = {}
-    local at = from
+    local at, reach = from, wire
     -- A pole already standing at the start is where the wire comes from.
     local start = surface.find_entities_filtered{ position = from, radius = 1, type = "electric-pole", force = force, limit = 1 }[1]
     if start ~= nil then
-      at = start.position
+      -- A wire is as long as the shorter-reaching of its two poles allows.
+      at, reach = start.position, math.min(wire, start.prototype.get_max_wire_distance())
     else
       local first = place_near(from, supply + 1, from)
       if first == nil then
@@ -204,12 +241,12 @@ return function(link)
       at = first
     end
     while math.max(math.abs(at.x - to.x), math.abs(at.y - to.y)) > supply do
-      local next_at, far = place_near(at, wire, to)
+      local next_at, far = place_near(at, reach, to)
       if next_at == nil or far >= distance(at, to) - 0.1 then
         return nil, "no free tile for the next pole after " .. at.x .. "," .. at.y
       end
       out[#out + 1] = { name = proto.name, position = next_at, direction = NORTH }
-      at = next_at
+      at, reach = next_at, wire
       if #out > 500 then
         return nil, "more than 500 poles"
       end
@@ -408,9 +445,7 @@ return function(link)
       error(name .. " cannot be built at " .. position.x .. "," .. position.y .. ": something is in the way")
     end
     body.remove_item{ name = item.name, count = item.count }
-    for _, left in pairs(collided or {}) do
-      body.insert{ name = left.name, count = left.count, quality = left.quality }
-    end
+    link.give_back(body, collided)
     local missing = {}
     if proxy ~= nil and proxy.valid then
       for _, wanted in pairs(proxy.item_requests) do

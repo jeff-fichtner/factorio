@@ -112,6 +112,10 @@ input.on("line", (line) => {
     tools = start(initialize);
   }
   tools.send(message);
+  // A call that is cancelled gets no answer, so nothing more is waited for.
+  if (message.method === "notifications/cancelled") {
+    tools.pending.delete((message.params as { requestId: string | number }).requestId);
+  }
 });
 input.on("close", () => {
   tools.retired = true;

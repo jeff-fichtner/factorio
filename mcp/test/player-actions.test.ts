@@ -101,6 +101,23 @@ describe("routes", () => {
     assert.ok((await lua('return game.surfaces.nauvis.find_entities_filtered{position={8.5, 23.5}, force="player"}[1].get_fluid_contents().water')) > 0);
   });
 
+  it("goes round a belt's tunnel rather than part it", async () => {
+    await lua('local s = game.surfaces.nauvis s.create_entity{name="underground-belt", type="input", direction=4, position={42.5, 20.5}, force="player"} s.create_entity{name="underground-belt", type="output", direction=4, position={45.5, 20.5}, force="player"}');
+    await go(44, 24);
+    await give({ "transport-belt": 40, "underground-belt": 4 });
+    await call("lay", { item: "transport-belt", from: { x: 40, y: 20 }, to: { x: 48, y: 20 } });
+    assert.deepEqual(await lua('local s = game.surfaces.nauvis local a, b = s.find_entity("underground-belt", {42.5, 20.5}), s.find_entity("underground-belt", {45.5, 20.5}) return a.underground_belt_neighbour == b'), true);
+  });
+
+  it("starts a line of poles within the wire of the one that stands, and lays none where one reaches", async () => {
+    await go(-40, -20);
+    await give({ "small-electric-pole": 1, "medium-electric-pole": 6 });
+    await build("small-electric-pole", -44.5, -19.5);
+    await call("lay", { item: "medium-electric-pole", from: { x: -44.5, y: -19.5 }, to: { x: -24, y: -19.5 } });
+    assert.equal(await lua('local n = {} for _, p in pairs(game.surfaces.nauvis.find_entities_filtered{type="electric-pole", area={{-46, -24}, {-20, -15}}}) do n[p.electric_network_id] = true end return table_size(n)'), 1);
+    assert.equal((await call("lay", { item: "small-electric-pole", from: { x: -44.5, y: -19.5 }, to: { x: -44, y: -19 } })).built, 0);
+  });
+
   it("lays poles far enough apart to stay on one network", async () => {
     await call("lay", { item: "small-electric-pole", from: { x: -10, y: 17 }, to: { x: 10, y: 17 } });
     assert.equal(await lua('local n = {} for _, p in pairs(game.surfaces.nauvis.find_entities_filtered{name="small-electric-pole", area={{-12, 14}, {12, 19}}}) do n[p.electric_network_id] = true end return table_size(n)'), 1);
@@ -128,6 +145,24 @@ describe("the body", () => {
     assert.equal(await lua('return game.surfaces.nauvis.count_entities_filtered{force="enemy", area={{-90, -90}, {90, 90}}}'), 0);
   });
 
+  it("goes to an area further off to fight there", async () => {
+    await lua('game.surfaces.nauvis.create_entity{name="small-worm-turret", position={-40, 80}, force="enemy"} storage.own.health = 250');
+    await call("speed", { speed: 5 });
+    const { status, detail } = await call("fight", { position: { x: -40, y: 80 }, radius: 15, stop_health: 20, wait: 40 });
+    await call("speed", { speed: 1 });
+    assert.equal(status, "done", JSON.stringify(detail));
+    assert.equal(await lua('return game.surfaces.nauvis.count_entities_filtered{name="small-worm-turret", position={-40, 80}, radius=5}'), 0);
+  });
+
+  it("blows up a cliff", async () => {
+    await go(-70, 20);
+    await lua('assert(game.surfaces.nauvis.create_entity{name="cliff", position={-70, 28}, cliff_orientation="west-to-east"})');
+    await give({ "cliff-explosives": 1 });
+    await call("use_item", { item: "cliff-explosives", position: { x: -70, y: 28 } });
+    await call("wait", { seconds: 3 });
+    assert.equal(await lua('return game.surfaces.nauvis.count_entities_filtered{type="cliff", position={-70, 28}, radius=3}'), 0);
+  });
+
   it("eats a fish to heal, throws a grenade as often and as far as one can be", async () => {
     await lua("storage.own.health = 100");
     assert.ok((await call("use_item", { item: "raw-fish" })).health > 150);
@@ -148,6 +183,10 @@ describe("the body", () => {
     // 300 health at speed 2 times the wall's 2 is 75 ticks; the answer comes some ticks after.
     const ticks = (await lua("return game.tick")) - before;
     assert.ok(ticks >= 75 && ticks < 110, String(ticks));
+    await lua(`h(${wall.$handle}).health = 50`);
+    const again = await lua("return game.tick");
+    await Promise.all([1, 2, 3].map(() => call("repair", { entity: wall })));
+    assert.ok((await lua("return game.tick")) - again >= 75, "three repairs asked at once are no faster than one");
   });
 
   it("drives a car somewhere and gets out", async () => {

@@ -34,10 +34,7 @@ const character = handle.optional().describe("A character entity to act with in 
 
 const context: ToolContext = {
   server, link, handle, position, player, character,
-  recordRun: async (event, run) => {
-    const { seed, tick } = (await link.request("situation")) as { seed: number; tick: number };
-    library.record({ kind: "run", event, at: new Date().toISOString(), seed, tick, name: run.name, fair: run.fair });
-  },
+  recordRun: (event, { name, fair, seed, tick }) => library.record({ kind: "run", event, at: new Date().toISOString(), seed, tick, name, fair }),
 };
 
 const OBJECTS = 'Game objects in answers come as { "$object": class, "$handle": n, ...summary }; pass { "$handle": n } to use one again. Handles last until the game is loaded again.';
@@ -342,7 +339,9 @@ server.registerTool("data_stage", {
   },
 }, async ({ action, name, code }) => {
   if (action !== "list") {
-    const fairRun = await link.request("ping").then((p) => (p as { fair_run?: string }).fair_run, () => undefined);
+    // The AI's own game says so itself while it is up; whether a person's is up is known only by its answer.
+    const asked = link.request("ping") as Promise<{ fair_run?: string }>;
+    const { fair_run: fairRun } = game?.isUp() ? await asked : await asked.catch((): { fair_run?: string } => ({}));
     if (fairRun !== undefined) {
       throw new Error(`refused: the run ${fairRun} is played fairly, and data-stage changes are not a player's`);
     }
@@ -351,6 +350,7 @@ server.registerTool("data_stage", {
     if (name === undefined || code === undefined) {
       throw new Error("set needs name and code");
     }
+    game?.prepareNew();
     return text({ written: dataStage.set({ name, code }), takes_effect: "when the game is started again" });
   }
   if (action === "remove") {

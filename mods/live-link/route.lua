@@ -21,6 +21,16 @@ return function(link)
     return { x = tile.x + 0.5, y = tile.y + 0.5 }
   end
 
+  -- Whether something of ours stands on a spot: the game would replace a belt with a belt without a word.
+  local function taken(surface, force, at)
+    for _, entity in pairs(surface.find_entities_filtered{ position = at, force = force }) do
+      if entity.type ~= "character" then
+        return true
+      end
+    end
+    return false
+  end
+
   -- A binary heap keyed by cost.
   local function push(heap, node)
     local i = #heap + 1
@@ -65,7 +75,7 @@ return function(link)
       if free[key] == nil then
         local at = { x = x + 0.5, y = y + 0.5 }
         local ok = surface.can_place_entity{ name = proto.name, position = at, force = force, build_check_type = defines.build_check_type.manual }
-          and surface.count_entities_filtered{ position = at, force = force, type = "character", invert = true, limit = 1 } == 0
+          and not taken(surface, force, at)
         -- A pipe joins whatever fluid it touches: keep it off its neighbours, but for the two ends.
         if ok and is_pipe and not (x == from.x and y == from.y) and not (x == to.x and y == to.y) then
           for _, step in ipairs(STEPS) do
@@ -172,7 +182,7 @@ return function(link)
           local d = distance(p, of)
           if d < far and distance(p, at) <= within
             and surface.can_place_entity{ name = proto.name, position = p, force = force, build_check_type = defines.build_check_type.manual }
-            and surface.count_entities_filtered{ position = p, force = force, limit = 1 } == 0 then
+            and not taken(surface, force, p) then
             best, far = p, d
           end
         end
@@ -291,7 +301,7 @@ return function(link)
           if inside({ x = at.x + pickup.x, y = at.y + pickup.y }, from) and inside({ x = at.x + drop.x, y = at.y + drop.y }, to)
             and distance(at, middle) < far
             and surface.can_place_entity{ name = proto.name, position = at, direction = step.d, force = force, build_check_type = defines.build_check_type.manual }
-            and surface.count_entities_filtered{ position = at, force = force, type = "character", invert = true, limit = 1 } == 0 then
+            and not taken(surface, force, at) then
             best, far = { name = proto.name, position = at, direction = step.d, item = item.name }, distance(at, middle)
           end
         end
@@ -350,7 +360,7 @@ return function(link)
         return { needs = needs, entities = entities }
       end
       local at = position_of(request.position)
-      if not force.is_chunk_charted(surface, { math.floor(at.x / 32), math.floor(at.y / 32) }) then
+      if not link.on_map(force, surface, at) then
         error("that place is not on the map yet")
       end
       local ghosts = stack.build_blueprint{ surface = surface, force = force, position = at, direction = request.direction or NORTH, build_mode = request.over_trees and defines.build_mode.forced or defines.build_mode.normal }

@@ -352,7 +352,7 @@ return function(link)
   local function main_stack(body, name)
     local stack = body.get_main_inventory().find_item_stack(name)
     if stack == nil then
-      error("no " .. name .. " in the inventory")
+      error("no " .. name .. " in the main inventory" .. (body.get_item_count(name) > 0 and ": it is worn or loaded already" or ""))
     end
     return stack
   end
@@ -622,9 +622,9 @@ return function(link)
       finish(task, "stopped", { reason = "out of repair packs", health = entity.health })
       return
     end
-    local amount = math.min(stack.prototype.speed * entity.prototype.repair_speed_modifier, entity.max_health - entity.health)
-    entity.health = entity.health + amount
-    stack.drain_durability(amount)
+    -- As measured on a player repairing: speed times the building's modifier each tick, for one durability.
+    entity.health = math.min(entity.max_health, entity.health + stack.prototype.speed * entity.prototype.repair_speed_modifier)
+    stack.drain_durability(1)
   end
 
   -- Driving --------------------------------------------------------------------------------
@@ -674,7 +674,8 @@ return function(link)
     end
     local task = new_task("drive", body)
     task.goal = position_of(request.position)
-    task.radius = request.radius or 4
+    -- Half of how close counts as arrived is the path's to miss by, half the driver's.
+    task.radius = (request.radius or 4) / 2
     link.ask_path(task, vehicle, task.goal, task.radius)
     task.asked = game.tick
     return { task = task.id }

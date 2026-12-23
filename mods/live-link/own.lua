@@ -459,6 +459,28 @@ return function(link)
     return { task = task.id }
   end
 
+  -- The world a character sees -----------------------------------------------------------------
+
+  local SIGHT_CHUNKS = 3
+
+  -- The game makes the land ahead of a player and draws their map; a character without one gets the same here.
+  -- With no player connected the map is only asked for, and drawn once the game is opened in a window.
+  local function look_around()
+    local character = own()
+    if character == nil or character.player ~= nil then
+      return
+    end
+    local at, r = character.position, SIGHT_CHUNKS * 32
+    character.surface.request_to_generate_chunks(at, SIGHT_CHUNKS)
+    character.force.chart(character.surface, { { at.x - r, at.y - r }, { at.x + r, at.y + r } })
+  end
+
+  -- Whether a place is on the map: drawn, or seen and waiting to be drawn.
+  link.on_map = function(force, surface, position)
+    local chunk = { math.floor(position.x / 32), math.floor(position.y / 32) }
+    return force.is_chunk_charted(surface, chunk) or force.is_chunk_requested_for_charting(surface, chunk)
+  end
+
   -- Each tick --------------------------------------------------------------------------------
 
   -- Not in storage: true from a load until its first tick, when the map may be changed again.
@@ -479,6 +501,9 @@ return function(link)
       attach_connected()
     end
     hold_when_idle()
+    if game.tick % 60 == 0 then
+      look_around()
+    end
     if storage.reload_at ~= nil and game.tick >= storage.reload_at then
       storage.reload_at = nil
       game.reload_mods()

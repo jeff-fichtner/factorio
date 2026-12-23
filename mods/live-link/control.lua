@@ -768,6 +768,9 @@ OPS.place = function(request)
     error("mode must be instant or ghost")
   end
   for i, e in ipairs(request.entities) do
+    if ghost and not link.on_map(game.forces[force], surface, e.position) then
+      error("entity " .. i .. " (" .. e.name .. ") is somewhere not on the map yet")
+    end
     if not surface.can_place_entity{ name = e.name, position = e.position, direction = e.direction, force = force, build_check_type = defines.build_check_type[ghost and "manual_ghost" or "script"] } then
       error("entity " .. i .. " (" .. e.name .. ") cannot be placed at " .. e.position.x .. "," .. e.position.y)
     end
@@ -1042,7 +1045,12 @@ local function respond(event, id, body)
   end
 end
 
+-- What went wrong, for the answer. A refusal the mod words itself stands alone; anything else keeps its trace.
 local function traceback(err)
+  local own_words = string.match(tostring(err), "^__live%-link__/[%w-]+%.lua:%d+: (.*)$")
+  if own_words ~= nil and not string.find(own_words, "attempt to ", 1, true) then
+    return own_words
+  end
   if debug ~= nil and debug.traceback ~= nil then
     return debug.traceback(tostring(err), 2)
   end

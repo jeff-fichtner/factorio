@@ -6,6 +6,9 @@ import type { Plan } from "./player.ts";
 
 const N = 0, E = 4, S = 8, W = 12;
 
+/** The pole between the inserters of two boilers stands at the even one; the last of a row has its own. */
+const LAST_BOILER = 3;
+
 /**
  * Steam power: boilers in two rows either side of a coal belt at y 14.5, two engines behind each, numbered from the east.
  * A pipe between boiler and engines leaves room for the poles that reach the inner engine.
@@ -23,8 +26,10 @@ export function boiler(n: number, row: "top" | "bottom"): Plan[] {
   return [
     { name: "boiler", x, y, direction: top ? N : S }, { name: "pipe", x, y: y + 1.5 * out },
     { name: "steam-engine", x, y: y + 4.5 * out, direction: N }, { name: "steam-engine", x, y: y + 9.5 * out, direction: N },
-    { name: "small-electric-pole", x: x + 1, y: y + 1.5 * out }, ...(n % 2 === 0 ? [{ name: "small-electric-pole", x: x + 1, y: y - 1.5 * out }] : []),
+    { name: "small-electric-pole", x: x + 1, y: y + 1.5 * out }, ...(n % 2 === 0 || n === LAST_BOILER ? [{ name: "small-electric-pole", x: x + 1, y: y - 1.5 * out }] : []),
     { name: "inserter", x, y: y - 1.5 * out, direction: top ? S : N },
+    // The lower row's water comes round the end of the coal belt from the upper row's.
+    ...(!top && n === 0 ? [13.5, 14.5, 15.5, 16.5].map((py) => ({ name: "pipe", x: 36.5, y: py })) : []),
   ];
 }
 
@@ -60,7 +65,7 @@ export function cellPlan(c: Cell): Plan[] {
 
 /** Electronic circuits with their copper cable made beside them: copper left, iron from above, circuits right. */
 export function circuitPlan(n: number, machine: string): Plan[] {
-  const x = -57.5 + 14 * (n % 2), y = 35.5 + 5 * Math.floor(n / 2);
+  const x = -57.5 + 14 * (n % 2), y = 40.5 + 5 * Math.floor(n / 2);
   return [
     ...poles([[x + 1, y + 1], [x + 5, y], [x + 9, y + 1]]),
     { name: "iron-chest", x, y }, { name: "fast-inserter", x: x + 1, y, direction: W },
@@ -75,7 +80,7 @@ export function circuitPlan(n: number, machine: string): Plan[] {
 /** An electric drill that drops ore into a furnace, whose plates go to a chest two such units share. cy is the drills' middle row. */
 export function smelterPlan(cx: number, cy: number, sides: { west: boolean; east: boolean }, furnace: string, pole: boolean): Plan[] {
   return [
-    ...(pole ? poles([...(sides.west ? [[cx + 3, cy - 1] as [number, number]] : []), [cx + 7, cy - 1]]) : []),
+    ...(pole ? poles([[cx + 3, cy - 1], [cx + 7, cy - 1]]) : []),
     { name: "iron-chest", x: cx + 5, y: cy },
     ...(sides.west ? [
       { name: "electric-mining-drill", x: cx, y: cy, direction: E }, { name: furnace, x: cx + 2.5, y: cy + 0.5 },
@@ -115,8 +120,10 @@ export function smelterColumn(ore: "i" | "c" | "s", cx: number, from: number, to
   for (let y = from, k = 0; y <= to; y += 3, k++) {
     const west = only !== "east" && good(cx, y), east = only !== "west" && good(cx + 10, y);
     units += Number(west) + Number(east);
-    if (west || east || k % 2 === 1) {
-      const plan = smelterPlan(cx, y, { west, east }, furnace, k % 2 === 1);
+    // A line of poles reaches the row above it and its own, so the last row has one whatever its number.
+    const pole = k % 2 === 1 || y + 3 > to;
+    if (west || east || pole) {
+      const plan = smelterPlan(cx, y, { west, east }, furnace, pole);
       plans.push(west || east ? plan : plan.filter((e) => e.name.endsWith("pole")));
     }
   }
@@ -156,10 +163,52 @@ export const coalDrills = (k: number): Plan[] => [
   { name: "electric-mining-drill", x: -10.5, y: COAL_ROWS[k]!, direction: E }, { name: "electric-mining-drill", x: -6.5, y: COAL_ROWS[k]!, direction: W },
 ];
 
-/** Gun turrets in pairs round everything that stands. */
-export const guards: Plan[] = ([
-  [13, 40], [34, 39], [-26, 40], [-6, 66], [-28, 6], [-6, -5], [44, 56], [16, -5], [12, 82], [-26, 50], [46, 4], [-28, 18], [32, 76], [36, -5], [-24, -6], [-8, 56], [44, 66], [24, 80],
-] as [number, number][]).flatMap(([x, y]) => [{ name: "gun-turret", x, y }, { name: "gun-turret", x: x + 2, y }]);
+/** From the green science down to the circuits, and to the blue science. */
+export const circuitLine: Plan[] = poles([[-38.5, 22.5], [-38.5, 28.5], [-38.5, 34.5]]);
+export const blueLine: Plan[] = poles([[-48.5, 16.5]]);
+
+/** Steel south of the iron: a chest with plates and coal, a furnace, a chest. Three rows of five. */
+export function steelPlan(col: number, row: number, furnace: string): Plan[] {
+  const x = 12.5 + 7 * col, y = 79.5 + 3 * row;
+  const poleY = 79.5 + 3 * (2 * Math.floor(row / 2)) + 1;
+  return [
+    ...poles([[x + 1, poleY], [x + 4, poleY]]),
+    { name: "iron-chest", x, y }, { name: "inserter", x: x + 1, y, direction: W }, { name: furnace, x: x + 2.5, y: y + 0.5 }, { name: "inserter", x: x + 4, y, direction: W }, { name: "iron-chest", x: x + 5, y },
+  ];
+}
+export const steelLine: Plan[] = poles([[10.5, 80.5]]);
+
+/** From the labs west to the stone and the machine that makes the turrets' magazines. */
+export const westLine: Plan[] = poles([[-13.5, 4.5], [-15.5, 0.5], [-21.5, 0.5], [-27.5, 0.5], [-33.5, 0.5], [-39.5, 0.5], [-43.5, -3.5], [-43.5, -7.5], [-43.5, -11.5], [-43.5, -17.5], [-47.5, -17.5], [-53.5, -18.5], [-56.5, -24.5], [-59.5, -20.5]]);
+
+/** One machine makes magazines for the two belts that run round the factory, one along the north, one down the west, the south and the east. */
+export const magazines: Plan[] = [
+  { name: "iron-chest", x: -57.5, y: -19.5 }, { name: "inserter", x: -57.5, y: -20.5, direction: S },
+  { name: "assembling-machine-1", x: -57.5, y: -22.5, recipe: "firearm-magazine" },
+  { name: "inserter", x: -57.5, y: -24.5, direction: S }, { name: "inserter", x: -59.5, y: -22.5, direction: E },
+];
+
+const belt = (n: number, at: (i: number) => { x: number; y: number }, direction: number): Plan[] => Array.from({ length: n }, (_, i) => ({ name: "transport-belt", ...at(i), direction }));
+export const beltNorth: Plan[] = belt(102, (i) => ({ x: -57.5 + i, y: -25.5 }), E);
+export const beltWest: Plan[] = belt(113, (i) => ({ x: -60.5, y: -22.5 + i }), S);
+export const beltSouth: Plan[] = belt(174, (i) => ({ x: -60.5 + i, y: 90.5 }), E);
+export const beltEast: Plan[] = belt(41, (i) => ({ x: 113.5, y: 90.5 - i }), N);
+
+/** East of the iron, inside the belts and before they reach round: filled by hand. */
+export const yardTurrets: Plan[] = [48, 56, 64, 72].flatMap((y) => [{ name: "gun-turret", x: 43, y }, { name: "gun-turret", x: 43, y: y + 2 }]);
+
+/** Round the power, between it and the lake: without it nothing else runs. */
+export const powerTurrets: Plan[] = [[41, -6], [43, -6], [46, 1], [46, 3], [43, 19], [43, 21], [43, 30], [43, 32]].map(([x, y]) => ({ name: "gun-turret", x: x!, y: y! }));
+
+/** A turret beside a belt and the burner inserter that fills it from there, which no loss of power stops. */
+const turret = (x: number, y: number, side: "north" | "west" | "south" | "east"): Plan[] => {
+  const inserter = { north: { x: x + 0.5, y: y + 1.5, direction: S }, south: { x: x + 0.5, y: y - 1.5, direction: N }, west: { x: x + 1.5, y: y + 0.5, direction: E }, east: { x: x - 1.5, y: y + 0.5, direction: W } }[side];
+  return [{ name: "gun-turret", x, y }, { name: "burner-inserter", ...inserter, items: { coal: 2 } }];
+};
+export const turretsNorth: Plan[][] = [39, 11, -17, -45, 25, -3, -31, -58].map((x) => [0, 2, 4].flatMap((d) => turret(x + d, -28, "north")));
+export const turretsWest: Plan[][] = [-14, 22, 58, 4, 40, 76].map((y) => [0, 2].flatMap((d) => turret(-63, y + d, "west")));
+export const turretsSouth: Plan[][] = [98, 54, 10, -34, 76, 32, -12, -56].map((x) => [0, 2].flatMap((d) => turret(x + d, 93, "south")));
+export const turretsEast: Plan[][] = [54, 84, 69].map((y) => [0, 2, 4].flatMap((d) => turret(116, y + d, "east")));
 
 /** From the iron on to the copper. */
 export const copperLine: Plan[] = poles([[25.5, 48.5], [20.5, 48.5], [20.5, 54.5], [14.5, 56.5]]);

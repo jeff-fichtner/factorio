@@ -1,10 +1,10 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GameError } from "../src/link.ts";
 import { clearNest } from "./clear.ts";
 import { Factory, neededFor } from "./factory.ts";
 import { burners } from "./opening.ts";
-import { clock, Died, far, Player, type Entity, type Items, type Point } from "./player.ts";
+import { add, clock, Died, far, Player, type Entity, type Items, type Point } from "./player.ts";
 import { research, stages, type Stage } from "./stages.ts";
 
 /**
@@ -14,26 +14,36 @@ import { research, stages, type Stage } from "./stages.ts";
 const [seconds, last] = process.argv.slice(2) as [string, string | undefined];
 /** With nothing new for this long, in ticks, the script stops and says what it waits for. */
 const PATIENCE = 20 * 3600;
+/** Times the normal speed between waits: as fast as the requests that build and haul keep up with. */
+const SPEED = 60;
 const HOME = { x: 0, y: 20 };
 /** How far out nests are cleared: what they send comes from no further, and what they settle reaches the factory from there. */
-const WATCHED = 260;
-/** What is taken to a nest, besides what stays behind for the turrets at home. */
-const KIT: Items = { "gun-turret": 10, "firearm-magazine": 150 };
+const WATCHED = 210;
+const SAFE = process.env.PLAY_SAFE ?? "";
+if (!existsSync(SAFE)) {
+  throw new Error("PLAY_SAFE is not a folder: where a copy of every save goes, outside what is deleted with the worktree");
+}
+let nextSave = 0;
+/** What is taken to nests that settled since: they are few and young. */
+const KIT: Items = { "gun-turret": 12, "firearm-magazine": 250 };
 
 const p = new Player();
-await p.begin(60, 100_000);
+await p.begin(SPEED, 100_000);
 const f = new Factory(p);
 const until = Date.now() + Number(seconds) * 1000;
 let changed = 0;
 let told = "";
+/** Seconds of the game the last tour took. */
+let toured = 0;
 let lastSweep = -Infinity;
 let sweeping: Point[] = [];
+let saidKit = -Infinity;
 
 const say = (what: string) => console.log(clock(f.tick), what);
 
 /** After a death: up again, to the bag if nothing stands near it, and the gun back in hand. */
 async function recover(): Promise<void> {
-  await p.begin(60, 100_000);
+  await p.begin(SPEED, 100_000);
   const { entities } = await p.op<{ entities: Record<string, Entity & { position: Point }> }>("find", { near: p.position, radius: 400, type: "character-corpse", limit: 20 });
   const bags = Object.values(entities).sort((a, b) => far(a.position, p.position) - far(b.position, p.position));
   console.log(`  up again, ${bags.length} bags`);
@@ -76,23 +86,37 @@ async function nests(): Promise<Point[]> {
 
 async function makings(items: Items): Promise<Items> {
   const held = await p.inventory();
-  const lacking = await f.fetch(f.bill(items, held, new Set()));
+  const lacking = await f.fetch(f.bill(items, held));
   if (Object.keys(lacking).length === 0) {
     await p.craft(items);
   }
   return lacking;
 }
 
+/** Makes so many magazines more. Those loaded in the gun count as held but are not in the bag, so only the new ones are billed. */
+async function rounds(more: number): Promise<Items> {
+  const lacking = await f.fetch(f.bill({ "firearm-magazine": more }, { ...(await p.inventory()), "firearm-magazine": 0 }));
+  if (Object.keys(lacking).length === 0) {
+    await p.craft({ "firearm-magazine": (await p.have("firearm-magazine")) + more });
+  }
+  return lacking;
+}
+
 /** Gets the kit and clears what nests are there. Answers what the kit lacks. */
-async function sweep(where: Point[]): Promise<Items> {
-  f.keep = { ...KIT };
-  const lacking = await makings(KIT);
+async function sweep(where: Point[], kit: Items): Promise<Items> {
+  f.keep = { ...kit };
+  const { wearing } = await p.op<{ wearing: { guns: Items; armor: Items } }>("state");
+  const armour: Items = (await f.researched()).has("heavy-armor") ? { "heavy-armor": 1 } : {};
+  const lacking = await makings(Object.fromEntries(Object.entries({ ...kit, "submachine-gun": 1, ...armour }).filter(([item]) => wearing.guns[item] === undefined && wearing.armor[item] === undefined)));
   if (Object.keys(lacking).length > 0) {
     return lacking;
   }
   await arm();
-  for (const nest of where) {
-    if ((await p.have("firearm-magazine")) < 100 || (await p.have("gun-turret")) < 7) {
+  const left = [...where];
+  while (left.length > 0) {
+    // The nearest next, so that the way to one does not lead through another.
+    const nest = left.sort((a, b) => far(a, p.position) - far(b, p.position)).shift()!;
+    if ((await p.have("firearm-magazine")) < 120 || (await p.have("gun-turret")) < 7) {
       break;
     }
     const gone = await clearNest(p, nest.x, nest.y, 35);
@@ -108,17 +132,44 @@ async function sweep(where: Point[]): Promise<Items> {
 }
 
 const isDone = (s: Stage) => s.plan !== undefined ? p.missing(s.plan).length === 0 : s.nests!.every((n) => cleared.has(`${n.x},${n.y}`));
-const isOpen = (s: Stage, done: Set<string>) => (s.after === undefined || done.has(s.after)) && [...neededFor(s.plan ?? [])].every((t) => done.has(t));
+/** What the stage in hand lacks and machines make, so that they make it. */
+let ordered: Items = {};
+/** A stage whose parts need no technology waits for what the one before it does, so that none is built out of its turn. */
+const FROM_THE_START = new Set(["steam-power", "electronics", "automation-science-pack"]);
+const needs = new Map<Stage, Set<string>>();
+let before = new Set<string>();
+for (const s of stages) {
+  const own = new Set([...neededFor(s.plan ?? []), ...(s.after === undefined ? [] : [s.after])].filter((t) => !FROM_THE_START.has(t)));
+  before = own.size === 0 ? before : own;
+  needs.set(s, before);
+}
+const isOpen = (s: Stage, done: Set<string>) => [...needs.get(s)!].every((t) => done.has(t));
 /** Technologies worth their plates whatever is being saved up for: most of what is built waits for them. */
 const URGENT = new Set(["gun-turret", "military", "electric-mining-drill", "automation", "logistic-science-pack"]);
 /** Nests of the stages found gone, kept beside the game's saves so that the next script knows. */
 const CLEARED = join(p.data, "cleared.json");
 const cleared = new Set<string>(existsSync(CLEARED) ? JSON.parse(readFileSync(CLEARED, "utf8")) as string[] : []);
 
+/** Saves the game every half hour of its time, with a copy in the folder PLAY_SAFE names. */
+async function keep(): Promise<void> {
+  if (f.tick < nextSave) {
+    return;
+  }
+  const name = `play-${clock(f.tick)}`;
+  await p.game.save(name, true);
+  copyFileSync(join(p.data, "saves", `${name}.zip`), join(SAFE, `${name}.zip`));
+  nextSave = f.tick + 30 * 3600;
+}
+
 async function step(): Promise<boolean> {
   const done = await f.researched();
-  f.wanted = research.find((group) => group.some((t) => !done.has(t))) ?? [];
+  const group = research.find((g) => g.wanted.some((t) => !done.has(t))) ?? research.at(-1)!;
+  f.wanted = group.wanted;
+  f.ahead = research.flatMap((g) => g.wanted);
+  f.extra = add({ ...ordered }, group.extra ?? {});
+  const began = (await p.check()).tick;
   const { short } = await f.tour();
+  toured = Math.round((f.tick - began + (await p.check()).tick - began) / 60);
   await f.look();
   const upTo = last === undefined ? stages : stages.slice(0, stages.findIndex((s) => s.name === last) + 1);
   const stage = upTo.find((s) => isOpen(s, done) && !isDone(s));
@@ -131,32 +182,40 @@ async function step(): Promise<boolean> {
   const turrets = all.filter((e) => e.name === "gun-turret");
   if (turrets.some((e) => (e.holds?.["firearm-magazine"] ?? 0) < 3)) {
     // A turret without rounds comes before anything else is built.
-    lacking = await makings({ "firearm-magazine": (await p.have("firearm-magazine")) + 20 });
+    lacking = await rounds(20);
   }
   if (Object.keys(lacking).length === 0 && f.tick - lastSweep > 15 * 3600 && done.has("gun-turret") && stages.filter((s) => s.nests !== undefined).every((s) => isDone(s))) {
     sweeping = await nests();
     lastSweep = f.tick;
   }
-  if (Object.keys(lacking).length > 0) {
-    // Waits for the rounds.
-  } else if (sweeping.length > 0) {
-    lacking = await sweep(sweeping);
-    if (Object.keys(lacking).length === 0) {
+  const forRounds = Object.keys(lacking).length > 0;
+  if (!forRounds && sweeping.length > 0) {
+    // What the kit lacks may wait for what a stage repairs, so building goes on beside it.
+    const kit = await sweep(sweeping, KIT);
+    if (Object.keys(kit).length === 0) {
       sweeping = [];
       return false;
     }
+    if (f.tick - saidKit > 10 * 3600) {
+      say(`${sweeping.length} nests to clear, the kit lacks ${JSON.stringify(kit)}`);
+      saidKit = f.tick;
+    }
+  }
+  if (forRounds) {
+    // Waits for the rounds.
   } else if (stage?.nests !== undefined) {
-    lacking = await sweep(stage.nests.filter((n) => !cleared.has(`${n.x},${n.y}`)));
+    lacking = await sweep(stage.nests.filter((n) => !cleared.has(`${n.x},${n.y}`)), stage.kit!);
   } else if (stage?.plan !== undefined) {
     f.keep = {};
     lacking = await f.buildSome(stage.plan);
     if (Object.keys(lacking).length === 0) {
-      say(`built ${stage.name}`);
+      say(`built ${stage.name} (tour ${toured}s)`);
       changed = f.tick;
       return false;
     }
     f.keep = { "iron-plate": 200, "copper-plate": 100 };
   }
+  ordered = Object.fromEntries(Object.entries(lacking).filter(([item]) => !/^(iron|copper)-plate$|^stone|^coal$|^wood$/.test(item)));
   // Until machines make them, red and green science are made by hand, from what building leaves.
   if (all.some((e) => e.name === "lab")) {
     for (const pack of ["automation-science-pack", "logistic-science-pack"]) {
@@ -166,7 +225,7 @@ async function step(): Promise<boolean> {
         if (Object.keys(lacking).length > 0 && !URGENT.has(study.current ?? "")) {
           continue;
         }
-        if (Object.keys(await f.fetch(f.bill(batch, await p.inventory(), new Set()))).length === 0) {
+        if (Object.keys(await f.fetch(f.bill(batch, await p.inventory()))).length === 0) {
           await p.craftOnTheWay(pack, 10);
         }
       }
@@ -175,7 +234,7 @@ async function step(): Promise<boolean> {
   const line = `${stage?.name ?? "all built"} lacking ${JSON.stringify(lacking)} | ${study.current ?? "no research"} ${study.progress.toFixed(2)}`;
   if (line !== told) {
     if (line.split(" | ")[0] !== told.split(" | ")[0]) {
-      say(`${line} | short ${JSON.stringify(short)}`);
+      say(`${line} | tour ${toured}s | short ${JSON.stringify(short)}`);
     }
     told = line;
     changed = f.tick;
@@ -190,11 +249,12 @@ let faults = 0;
 let finished = false;
 while (Date.now() < until && !finished) {
   try {
-    if (![...p.standing.values()].some((e) => e.name === "boiler")) {
+    if (![...p.standing.values()].some((e) => e.name === "boiler" || e.name === "lab")) {
       await burners(p);
       await f.look();
     }
     finished = await step();
+    await keep();
     faults = 0;
   } catch (error) {
     if (error instanceof Died) {

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Link } from "../src/link.ts";
 import { OwnGame } from "../src/own-game.ts";
+import { size } from "./pipes.ts";
 
 /** The character as code: walks, builds, crafts and hauls through the same requests as the tools, one after another. */
 
@@ -10,7 +11,7 @@ export interface Point { x: number; y: number }
 export type Items = Record<string, number>;
 export interface Entity { $handle: number; name: string; type: string; x: number; y: number; direction: number; status?: string; recipe?: string; made?: number; holds?: Items; fluids?: Record<string, number>; health?: number }
 /** Something that is to stand somewhere. */
-export interface Plan { name: string; x: number; y: number; direction?: number; recipe?: string; type?: string; role?: string; filters?: string[] }
+export interface Plan { name: string; x: number; y: number; direction?: number; recipe?: string; type?: string; role?: string; filters?: string[]; /** What it is given as it is built, of what is at hand. */ items?: Items; /** The recipe is set on what stands there already, too. */ change?: boolean }
 interface Task { status: string; detail?: unknown }
 
 function settings(): Record<string, string> {
@@ -84,6 +85,7 @@ export class Player {
 
   /** minutes is the game time the script may take before it is stopped. */
   async begin(speed = 40, minutes = 30): Promise<void> {
+    await this.dropTasks();
     const state = await this.alive();
     this.#deaths = state.deaths;
     this.#until = state.tick + minutes * 3600;
@@ -114,6 +116,14 @@ export class Player {
       }
     }
     throw new Error("the character has not come back from the dead");
+  }
+
+  /** What a script that was stopped left running goes on in the game and would pull the character its own way. */
+  async dropTasks(): Promise<void> {
+    const tasks = await this.op<Record<string, { id: number; status: string }>>("task");
+    for (const task of Object.values(tasks).filter((t) => t.status === "running")) {
+      await this.op("cancel", { task: task.id });
+    }
   }
 
   end(): void {
@@ -303,12 +313,19 @@ export class Player {
   }
 
   async build(plan: Plan, items?: Items): Promise<Entity | undefined> {
+    if (items === undefined && plan.items !== undefined) {
+      const held = await this.inventory();
+      items = Object.fromEntries(Object.entries(plan.items).filter(([name, n]) => (held[name] ?? 0) >= n));
+    }
     if (plan.name.endsWith("mining-drill")) {
       const { resources } = await this.op<{ resources?: Items }>("find", { near: { x: plan.x, y: plan.y }, radius: 1.5, type: "resource", limit: 1 });
       if (Object.keys(resources ?? {}).length === 0) {
         this.barren.add(at(plan));
         return undefined;
       }
+    }
+    for (const e of this.inTheWay(plan)) {
+      await this.mineEntity(e);
     }
     await this.go(plan, 8.5);
     const place = async () => (await this.op<{ built: Entity & { position: Point } }>("build", { item: plan.name, position: { x: plan.x, y: plan.y }, direction: plan.direction ?? 0, recipe: plan.recipe, type: plan.type, items })).built;
@@ -320,18 +337,45 @@ export class Player {
       if (!/blocked or out of reach/.test((error as Error).message)) {
         throw error;
       }
-      if (far(this.position, plan) > 4) {
-        throw new Error(`${plan.name} at ${at(plan)}: ${(error as Error).message}`);
+      if (!(await this.clearGround(plan)) && far(this.position, plan) <= 5) {
+        await this.stepAway(plan);
       }
-      await this.stepAway(plan);
       built = await place();
     }
     const entity: Entity = { ...built, x: built.position.x, y: built.position.y };
+    // An assembler stands north until its recipe gives it a pipe to turn.
+    for (let turns = 0; plan.recipe !== undefined && plan.direction !== undefined && entity.direction !== plan.direction && turns < 4; turns++) {
+      entity.direction = (await this.op<{ direction: number }>("rotate", { entity: { $handle: entity.$handle } })).direction;
+    }
     this.standing.set(at(entity), entity);
     if (plan.filters !== undefined) {
       await this.op("configure", { entity: { $handle: entity.$handle }, settings: { filters: plan.filters } });
     }
     return entity;
+  }
+
+  /** What the opening set down by hand where this is to stand: burner drills, their furnaces and chests. */
+  inTheWay(plan: Plan): Entity[] {
+    const [w, h] = size(plan);
+    return [...this.standing.values()].filter((e) => {
+      if (!["burner-mining-drill", "stone-furnace", "iron-chest"].includes(e.name) || (e.name === plan.name && at(e) === at(plan))) {
+        return false;
+      }
+      const [ew, eh] = size(e);
+      return Math.abs(e.x - plan.x) < (w + ew) / 2 - 0.1 && Math.abs(e.y - plan.y) < (h + eh) / 2 - 0.1;
+    });
+  }
+
+  /** Mines the wreckage, rocks and dead trees that lie where this is to stand. */
+  async clearGround(plan: Plan): Promise<boolean> {
+    const [w, h] = size(plan);
+    const { entities } = await this.op<{ entities: Record<string, { $handle: number; name: string; type: string; position: Point }> }>("find", { near: { x: plan.x, y: plan.y }, radius: Math.max(w, h) / 2 + 2, force: "neutral", limit: 30 });
+    const lying = Object.values(entities).filter((e) => /wreck|rock|tree/.test(e.name));
+    for (const e of lying) {
+      const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: e.$handle } });
+      await this.task(task);
+    }
+    return lying.length > 0;
   }
 
   /** Walks a few tiles off a place, whichever side is open. */
@@ -357,12 +401,19 @@ export class Player {
   async ensure(layout: Plan[]): Promise<number> {
     const todo = this.missing(layout);
     const cost: Items = {};
-    for (const e of todo) {
+    for (const e of todo.filter((e) => this.standing.get(at(e))?.name === e.name)) {
+      const there = this.standing.get(at(e))!;
+      await this.go(e, 8.5);
+      await this.op("configure", { entity: { $handle: there.$handle }, settings: { recipe: e.recipe } });
+      there.recipe = e.recipe;
+    }
+    const absent = this.missing(todo);
+    for (const e of absent) {
       cost[e.name] = (cost[e.name] ?? 0) + 1;
     }
     await this.craft(cost).catch((error: Error) => console.log(" ", error.message));
     const held = await this.inventory();
-    for (const e of todo) {
+    for (const e of absent) {
       if ((held[e.name] ?? 0) > 0) {
         held[e.name]!--;
         await this.build(e);
@@ -371,11 +422,13 @@ export class Player {
     return todo.length;
   }
 
-  /** What of a layout does not stand yet. */
   /** What of a layout does not stand yet, each place once: two parts of a layout may share a pole. */
   missing(layout: Plan[]): Plan[] {
     const places = new Map(layout.map((p) => [at(p), p]));
-    return [...places.values()].filter((p) => this.standing.get(at(p))?.name !== p.name && !this.barren.has(at(p)));
+    return [...places.values()].filter((p) => {
+      const there = this.standing.get(at(p));
+      return !this.barren.has(at(p)) && (there?.name !== p.name || p.change === true && there.recipe !== p.recipe);
+    });
   }
 
   async put(entity: Entity, items: Items, slot?: string): Promise<Items> {

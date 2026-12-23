@@ -1,52 +1,98 @@
 import {
-  boiler, cellPlan, coalBelt, coalChest, coalDrills, coalLine, copperEast, copperLine, copperWest, guards, ironEast, ironWest, labPoles, labs, moreCoal, powerLine, reserve, southLine, water,
+  beltEast, beltNorth, beltSouth, beltWest, blueLine, boiler, cellPlan, circuitLine, circuitPlan, coalBelt, coalChest, coalDrills, coalLine, copperEast, copperLine, copperWest, ironEast, ironWest, labPoles, labs, magazines, moreCoal,
+  powerLine, powerTurrets, reserve, southLine, steelLine, steelPlan, stoneField, turretsEast, turretsNorth, turretsSouth, turretsWest, water, westLine, yardTurrets,
 } from "./layout.ts";
-import type { Plan, Point } from "./player.ts";
+import * as oil from "./oil.ts";
+import type { Items, Plan, Point } from "./player.ts";
 
 /**
- * What stands, in the order it is wanted: whatever is missing first is built, or rebuilt, first. A stage is a plan to build or nests
- * to clear. A plan waits for the technologies its parts need, nests for the one in after.
+ * What stands, in the order it is wanted: whatever is missing first is built, or rebuilt, first. A stage is a plan to build, or nests
+ * to clear with the kit named. It waits for the technologies its parts need and for the one in after.
  */
-export interface Stage { name: string; plan?: Plan[]; nests?: Point[]; after?: string }
+export interface Stage { name: string; plan?: Plan[]; nests?: Point[]; kit?: Items; after?: string }
 
-/** What is researched, group after group, each with all that leads to it. */
-export const research: string[][] = [
-  ["gun-turret", "military"],
-  ["electric-mining-drill", "automation", "physical-projectile-damage-1", "logistic-science-pack", "steel-processing"],
+/** What is researched, group after group, each with all that leads to it, and what is made beside the science in the meantime. */
+export const research: { wanted: string[]; extra?: Items }[] = [
+  { wanted: ["gun-turret", "military"] },
+  { wanted: ["electric-mining-drill", "automation", "logistic-science-pack"] },
+  { wanted: ["physical-projectile-damage-1", "steel-processing", "weapon-shooting-speed-1", "fast-inserter", "automation-2", "advanced-material-processing"] },
+  { wanted: ["heavy-armor", "physical-projectile-damage-2", "weapon-shooting-speed-2", "oil-gathering"], extra: { "steel-plate": 200 } },
+  { wanted: ["plastics", "sulfur-processing", "chemical-science-pack", "research-speed-1"], extra: { "steel-plate": 300 } },
+  { wanted: ["advanced-oil-processing", "lubricant", "low-density-structure", "railway", "advanced-material-processing-2", "productivity-module", "production-science-pack", "utility-science-pack"], extra: { "steel-plate": 300 } },
+  { wanted: ["rocket-fuel", "concrete", "research-speed-2", "rocket-silo"], extra: { "steel-plate": 1200, "processing-unit": 1200, "low-density-structure": 1000, "rocket-fuel": 1000, "electric-engine-unit": 200, concrete: 1000, pipe: 100 } },
 ];
 
-const pair = (list: Plan[], from: number, to: number): Plan[] => list.slice(from * 2, to * 2);
-const cells = (recipe: string, places: [number, number][]): Plan[] => places.flatMap(([col, row]) => cellPlan({ recipe, machine: "assembling-machine-1", col, row }));
-const link: Plan[] = [{ name: "small-electric-pole", x: -13.5, y: 4.5 }];
+const cells = (machine: string, list: [string, number, number][]): Plan[] => list.flatMap(([recipe, col, row]) => cellPlan({ recipe, machine, col, row }));
+const FIRST = "assembling-machine-1", SECOND = "assembling-machine-2";
+/** Turrets come after the belt that fills them, which waits for the machine that makes the magazines. */
+const spread = (name: string, parts: Plan[][]): Stage[] => parts.map((plan, i) => ({ name: `${name} ${i}`, plan, after: "automation" }));
 
 export const stages: Stage[] = [
   { name: "power", plan: [...water, ...boiler(0, "top"), ...reserve, ...powerLine, ...labPoles] },
   { name: "two labs", plan: labs.slice(0, 2) },
-  { name: "nests to the north", after: "gun-turret", nests: [{ x: 40, y: -160 }, { x: -80, y: -200 }, { x: 160, y: -120 }] },
+  { name: "nests to the north", after: "gun-turret", nests: [{ x: 40, y: -160 }, { x: -80, y: -200 }, { x: 160, y: -120 }], kit: { "gun-turret": 10, "firearm-magazine": 150 } },
+  { name: "power turrets", after: "electric-mining-drill", plan: powerTurrets },
   { name: "coal by hand", plan: [...coalLine, ...coalChest] },
-  { name: "iron east 0-2", plan: [...southLine, ...ironEast.plans.slice(0, 3).flat()] },
-  { name: "guards 0-1", plan: pair(guards, 0, 2) },
-  { name: "guards 2-5", plan: pair(guards, 2, 6) },
+  { name: "iron east 0-3", plan: [...southLine, ...ironEast.plans.slice(0, 4).flat()] },
   { name: "copper 0-2", plan: [...copperLine, ...copperWest.plans.slice(0, 3).flat()] },
   { name: "four labs", plan: labs.slice(0, 4) },
   { name: "coal belt", plan: [...coalDrills(0), ...coalBelt] },
   { name: "boiler 1", plan: boiler(1, "top") },
-  { name: "guards 6-7", plan: pair(guards, 6, 8) },
-  { name: "more coal", plan: moreCoal },
+  { name: "stone", plan: [...westLine, ...stoneField.plans.flat()] },
+  { name: "magazines", plan: magazines },
+  { name: "north belt", plan: beltNorth },
+  ...spread("north turrets", turretsNorth.slice(0, 4)),
   { name: "iron east", plan: ironEast.plans.flat() },
+  { name: "yard turrets", after: "electric-mining-drill", plan: yardTurrets },
+  { name: "nests to the east", after: "electric-mining-drill", nests: [{ x: 280, y: -40 }], kit: { "gun-turret": 16, "firearm-magazine": 350 } },
+  { name: "gears and red", plan: cells(FIRST, [["iron-gear-wheel", 0, 0], ["iron-gear-wheel", 0, 7], ["iron-gear-wheel", 0, 8], ["automation-science-pack", 0, 1], ["automation-science-pack", 0, 2], ["automation-science-pack", 0, 3], ["automation-science-pack", 0, 4]]) },
+  { name: "more coal", plan: moreCoal },
   { name: "coal belt drills", plan: [...coalDrills(1), ...coalDrills(2)] },
   { name: "boiler 2", plan: boiler(2, "top") },
   { name: "copper west", plan: copperWest.plans.flat() },
-  { name: "gears and red", plan: [...link, ...cellPlan({ recipe: "iron-gear-wheel", machine: "assembling-machine-1", col: 0, row: 0 }), ...[1, 2, 3, 4].flatMap((row) => cellPlan({ recipe: "automation-science-pack", machine: "assembling-machine-1", col: 0, row }))] },
-  { name: "magazines", plan: cellPlan({ recipe: "firearm-magazine", machine: "assembling-machine-1", col: 0, row: 5 }) },
+  { name: "green", plan: cells(FIRST, [
+    ["electronic-circuit", 2, 3], ["copper-cable", 2, 2], ["inserter", 2, 0], ["transport-belt", 2, 1],
+    ["logistic-science-pack", 1, 2], ["logistic-science-pack", 1, 3], ["logistic-science-pack", 1, 4], ["logistic-science-pack", 2, 4], ["logistic-science-pack", 2, 5],
+  ]) },
   { name: "eight labs", plan: labs.slice(0, 8) },
-  { name: "guards", plan: guards },
-  { name: "green", plan: [
-    ...cells("logistic-science-pack", [[1, 2], [1, 3], [1, 4]]), ...cells("copper-cable", [[2, 2]]), ...cells("electronic-circuit", [[2, 3]]), ...cells("inserter", [[2, 0]]), ...cells("transport-belt", [[2, 1]]),
-    ...cells("logistic-science-pack", [[2, 4], [2, 5]]),
-    ...[-46, -36].flatMap((x) => [-3, 23].flatMap((y) => [{ name: "gun-turret", x, y }, { name: "gun-turret", x: x + 2, y }])),
-  ] },
+  { name: "west belt", plan: beltWest },
+  ...spread("west turrets", turretsWest.slice(0, 3)),
+  { name: "first steel", plan: [...steelLine, ...[0, 1, 2, 3, 4].flatMap((col) => steelPlan(col, 0, "stone-furnace"))] },
   { name: "iron west", plan: ironWest.plans.flat() },
   { name: "boiler 3", plan: boiler(3, "top") },
   { name: "copper east", plan: copperEast.plans.flat() },
+  ...spread("more north turrets", turretsNorth.slice(4)),
+  { name: "south belt", plan: beltSouth },
+  ...spread("south turrets", turretsSouth.slice(0, 4)),
+  { name: "circuits 0-1", plan: [...circuitLine, ...circuitPlan(0, SECOND), ...circuitPlan(1, SECOND)] },
+  { name: "more steel", plan: [0, 1, 2, 3, 4].flatMap((col) => steelPlan(col, 1, "steel-furnace")) },
+  { name: "engines", plan: cells(SECOND, [["pipe", 0, 5], ["engine-unit", 1, 0], ["engine-unit", 1, 1], ["iron-gear-wheel", 1, 7]]) },
+  { name: "wells", plan: [...oil.oilPoles, ...oil.wellPoles, ...oil.wells, ...oil.wellTurrets] },
+  { name: "boiler 4", plan: boiler(0, "bottom") },
+  { name: "refineries", plan: [...oil.refineries, ...oil.crudeLine, ...oil.water] },
+  { name: "plastic and sulfur", plan: [...oil.plastics, ...oil.sulfurCell] },
+  { name: "advanced circuits", plan: cells(SECOND, [["copper-cable", 0, 6], ["advanced-circuit", 3, 0], ["advanced-circuit", 3, 1], ["advanced-circuit", 3, 2]]) },
+  { name: "blue science", plan: [...blueLine, ...cells(SECOND, [["chemical-science-pack", 3, 6], ["chemical-science-pack", 3, 7]])] },
+  { name: "sixteen labs", plan: labs },
+  { name: "boiler 5", plan: [...boiler(1, "bottom"), ...coalDrills(3)] },
+  { name: "circuits 2-3", plan: [...circuitPlan(2, SECOND), ...circuitPlan(3, SECOND)] },
+  { name: "more engines", plan: cells(SECOND, [["engine-unit", 1, 5], ["engine-unit", 1, 6], ["advanced-circuit", 3, 3], ["advanced-circuit", 3, 4], ["advanced-circuit", 3, 5], ["chemical-science-pack", 3, 8]]) },
+  { name: "last steel", plan: [0, 1, 2, 3, 4].flatMap((col) => steelPlan(col, 2, "steel-furnace")) },
+  { name: "acid", plan: oil.acidCell },
+  { name: "boiler 6", plan: [...boiler(2, "bottom"), ...coalDrills(4)] },
+  ...spread("more west turrets", turretsWest.slice(3)),
+  ...spread("more south turrets", turretsSouth.slice(4)),
+  { name: "east belt", plan: beltEast },
+  ...spread("east turrets", turretsEast),
+  { name: "crackers", plan: oil.crackers },
+  { name: "oil lines", plan: oil.oilLines },
+  { name: "second recipe", plan: oil.secondRecipe },
+  { name: "rails and furnaces", plan: cells(SECOND, [["iron-stick", 2, 6], ["rail", 2, 7], ["electric-furnace", 2, 8], ["productivity-module", 2, 9], ["production-science-pack", 3, 9]]) },
+  { name: "low density", plan: cells(SECOND, [["low-density-structure", 1, 8], ["low-density-structure", 1, 9], ["low-density-structure", 1, 10]]) },
+  { name: "processing units", plan: [...oil.processingUnits, ...oil.batteries, ...oil.electricMotors] },
+  { name: "robots and yellow science", plan: cells(SECOND, [["flying-robot-frame", 2, 10], ["utility-science-pack", 3, 10]]) },
+  { name: "boiler 7", plan: boiler(3, "bottom") },
+  { name: "rocket fuel", plan: [...oil.solidFuel, ...oil.rocketFuels] },
+  { name: "concrete", plan: oil.concreteCell },
+  { name: "silo", plan: [{ name: "small-electric-pole", x: 5.5, y: 32.5 }, { name: "small-electric-pole", x: -1.5, y: 32.5 }, { name: "small-electric-pole", x: -7.5, y: 32.5 }, { name: "rocket-silo", x: 10.5, y: 32.5, recipe: "rocket-part" }] },
 ];

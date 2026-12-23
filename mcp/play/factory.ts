@@ -16,8 +16,8 @@ export function neededFor(plan: Plan[]): Set<string> {
 }
 export const stackOf = (item: string) => DATA.stack[item] ?? 50;
 
-/** Parts taken from the machines that make them, where there are any, before they are made by hand. */
-const HANDY: string[] = [];
+/** What no hand can make: its recipe takes a fluid, or it comes out of a furnace. */
+const byMachine = (item: string) => (recipes[recipeFor(item)]?.fluids?.length ?? 0) > 0 || item.endsWith("-plate") || item === "stone-brick" || item === "rocket-part";
 
 const RAW = new Set(["iron-ore", "copper-ore", "coal", "stone", "water", "crude-oil", "wood", "petroleum-gas", "light-oil", "heavy-oil"]);
 const RECIPE_FOR: Record<string, string> = { "solid-fuel": "solid-fuel-from-light-oil" };
@@ -68,6 +68,8 @@ export class Factory {
   /** What is to be made besides the science still needed. */
   extra: Items = {};
   wanted: string[] = [];
+  /** Technologies whose science is made ahead, so that machines never wait for the last few packs of one. */
+  ahead: string[] = [];
   /** Only fuel is brought round: everything else is wanted for building. */
   fuelOnly = false;
   #all: Entity[] = [];
@@ -144,7 +146,7 @@ export class Factory {
         s.inputs[0]!.items = ["iron-plate", "coal"];
         continue;
       }
-      const wants = Object.keys(recipes[s.recipe]?.in ?? {}).filter((i) => !RAW.has(i) || i === "coal" || i === "stone" || i === "iron-ore");
+      const wants = Object.keys(recipes[s.recipe]?.in ?? {}).filter((i) => !(recipes[s.recipe]!.fluids ?? []).includes(i));
       const direct = feeds.filter(([from, to]) => to === s.machine && !isChest(from)).map(([from]) => from.recipe);
       const fed = wants.filter((i) => !direct.includes(i));
       if (s.inputs.length === 1) {
@@ -239,7 +241,6 @@ export class Factory {
             await this.p.op("research", { action: "add", technology: name });
           } catch (error) {
             console.log(`  research ${name}: ${(error as Error).message}`);
-            break;
           }
         }
       }
@@ -267,6 +268,10 @@ export class Factory {
       const part = name === study.current ? 1 - study.progress : 1;
       add(goal, t.packs ?? {}, Math.ceil((t.count ?? 0) * part));
     }
+    for (const name of path(this.ahead, new Set([...done, ...study.left]))) {
+      const t = technologies[name]!;
+      add(goal, t.packs ?? {}, t.count ?? 0);
+    }
     const stock = this.stock(held);
     const remaining = this.crafts(goal, stock);
 
@@ -283,20 +288,26 @@ export class Factory {
     for (const s of stations.filter((s) => s.recipe === "steam")) {
       want(s.inputs[0]!.chest, "coal", (stock.coal ?? 0) > 2500 ? 500 : 80);
     }
+    // Turrets take magazines without end, so their machine is kept full whatever else is made.
+    for (const s of stations.filter((s) => s.recipe === "firearm-magazine")) {
+      want(s.inputs[0]!.chest, "iron-plate", (stock["iron-plate"] ?? 0) > 1500 ? 800 : 200);
+    }
     const using: Items = {};
     const order = [...new Set(stations.map((s) => s.recipe))].sort((a, b) => depth(b) - depth(a));
     for (const name of this.fuelOnly ? [] : order) {
       const recipe = recipes[name];
-      if (recipe === undefined) {
+      if (recipe === undefined || name === "firearm-magazine") {
         continue;
       }
       const group = stations.filter((s) => s.recipe === name);
       const product = Object.keys(recipe.out)[0]!;
       const yields = recipe.out[product]!;
       const loose = this.#stored(product, stations) + (held[product] ?? 0);
-      const final = goal[product] !== undefined;
-      const enough = final ? Infinity : Math.max(using[product] ?? 0, 0) * 2.5;
-      let runs = Math.min(remaining[name] ?? 0, Math.max(0, (enough - loose) / yields));
+      // Science is made as fast as it goes; of all else what is ordered, and enough ahead for what uses it.
+      const enough = product.endsWith("-science-pack") ? Infinity : (this.extra[product] ?? 0) + (using[product] ?? 0) * 2.5;
+      // What lies inside other machines counts as stock but cannot be had: what is asked for now is made in any case.
+      const asked = Math.max(0, ((using[product] ?? 0) - loose) / yields);
+      const runs = Math.min(Math.max(remaining[name] ?? 0, asked), Math.max(0, (enough - loose) / yields));
       for (const s of group) {
         const speed = SPEED[s.machine.name] ?? 1;
         const can = (this.horizon * speed) / recipe.time;
@@ -330,13 +341,14 @@ export class Factory {
     }
     // Everything that burns coal and is fed by hand.
     for (const e of this.#all) {
-      const target = { "stone-furnace": 30, "steel-furnace": 30, "burner-mining-drill": 15 }[e.name];
+      const target = { "stone-furnace": 30, "steel-furnace": 30, "burner-mining-drill": 15, boiler: 5 }[e.name];
       if (target !== undefined && !stations.some((s) => s.machine === e)) {
         want(e, "coal", target, 0.6);
       }
     }
     for (const e of this.#all.filter((e) => e.name === "gun-turret")) {
-      want(e, "firearm-magazine", 10);
+      // Those on a belt are filled by it; a visit is for one that ran low all the same.
+      want(e, "firearm-magazine", 10, 0.4);
     }
     await this.#dig(needs, stations, held);
     const { short, delivered } = await this.haul(needs, stations, held);
@@ -346,8 +358,9 @@ export class Factory {
 
   /** Boilers gone cold stop the drills that dig their coal: the first of it is dug by hand. */
   async #restart(held: Items): Promise<void> {
-    const cold = this.#all.filter((e) => e.name === "boiler" && (e.holds?.coal ?? 0) < 2);
-    if (cold.length === 0) {
+    const boilers = this.#all.filter((e) => e.name === "boiler");
+    const cold = boilers.filter((e) => (e.holds?.coal ?? 0) < 2);
+    if (cold.length * 2 < boilers.length || cold.length === 0) {
       return;
     }
     const lying = this.#sources(this.stations()).get("coal") ?? [];
@@ -469,12 +482,16 @@ export class Factory {
   async fetch(items: Items): Promise<Items> {
     await this.look();
     const held = await this.p.inventory();
-    const sources = this.#sources(this.stations());
+    const stations = this.stations();
+    const sources = this.#sources(stations);
+    // Once the stores are empty, what machines were given to work on is taken back: a repair may be what makes more of it.
+    const feeds = stations.filter((s) => s.recipe !== "steam").flatMap((s) => s.inputs.map((i) => i.chest));
     const visits = new Map<Entity, Items>();
     const missing: Items = {};
     for (const [item, n] of Object.entries(items)) {
       let left = n - (held[item] ?? 0);
-      for (const e of [...(sources.get(item) ?? [])].sort((a, b) => (b.holds?.[item] ?? 0) - (a.holds?.[item] ?? 0))) {
+      const byAmount = (a: Entity, b: Entity) => (b.holds?.[item] ?? 0) - (a.holds?.[item] ?? 0);
+      for (const e of [...[...(sources.get(item) ?? [])].sort(byAmount), ...feeds.filter((e) => (e.holds?.[item] ?? 0) > 0).sort(byAmount)]) {
         if (left <= 0) {
           break;
         }
@@ -493,9 +510,13 @@ export class Factory {
     return missing;
   }
 
-  /** What crafting these by hand takes from the stock of plates and parts, given what is held. */
-  bill(items: Items, held: Items, parts: Set<string>): Items {
+  /** What crafting these by hand takes from what lies about, given what is held: parts made already before plates to make them of. */
+  bill(items: Items, held: Items): Items {
     const left = { ...held };
+    const lying: Items = {};
+    for (const [item, from] of this.#sources(this.stations())) {
+      lying[item] = from.reduce((n, e) => n + (e.holds?.[item] ?? 0), 0);
+    }
     const out: Items = {};
     const visit = (item: string, count: number, top: boolean) => {
       const use = Math.min(left[item] ?? 0, count);
@@ -506,7 +527,16 @@ export class Factory {
         return;
       }
       const recipe = recipes[recipeFor(item)];
-      if (!top && parts.has(item) || RAW.has(item) || item.endsWith("-plate") || item === "stone-brick" || recipe === undefined) {
+      const made = Math.min(lying[item] ?? 0, count);
+      if (made > 0 && !(top && item === "firearm-magazine")) {
+        lying[item]! -= made;
+        out[item] = (out[item] ?? 0) + made;
+        count -= made;
+        if (count <= 0) {
+          return;
+        }
+      }
+      if (RAW.has(item) || byMachine(item) || recipe === undefined) {
         out[item] = (out[item] ?? 0) + count;
         return;
       }
@@ -529,20 +559,21 @@ export class Factory {
         return {};
       }
       // The whole of it if there is enough, else half as much, and so on.
-      let part = todo;
+      // Poles go first: they cost next to nothing, and what makes the rest may be waiting for one.
+      let part = [...todo.filter((e) => e.name.endsWith("-pole")), ...todo.filter((e) => !e.name.endsWith("-pole"))];
       let lacking: Items = {};
       for (;;) {
         const cost: Items = {};
         part.forEach((e) => { cost[e.name] = (cost[e.name] ?? 0) + 1; });
         const held = await this.p.inventory();
-        lacking = await this.fetch(this.bill(cost, held, new Set(HANDY)));
+        lacking = await this.fetch(this.bill(cost, held));
         if (Object.keys(lacking).length === 0) {
           break;
         }
         for (const [raw, n] of Object.entries(lacking)) {
           if (raw === "wood") {
             await this.p.go({ x: 0, y: 125 }, 6);
-            await this.p.gather("wood", Math.max(100, n), 40);
+            await this.p.gather("wood", Math.max(150, n), 60);
           } else if (raw === "stone") {
             await this.p.gather("stone", n);
           }
@@ -564,41 +595,6 @@ export class Factory {
     }
   }
 
-  /** Gets the makings, crafts what is short and builds a layout. Tours the factory while the makings are not there. */
-  async raise(layout: Plan[], parts: string[] = []): Promise<void> {
-    await this.look();
-    for (let tries = 0; ; tries++) {
-      const todo = this.p.missing(layout);
-      if (todo.length === 0) {
-        return;
-      }
-      const cost: Items = {};
-      todo.forEach((e) => { cost[e.name] = (cost[e.name] ?? 0) + 1; });
-      const held = await this.p.inventory();
-      const missing = await this.fetch(this.bill(cost, held, new Set(parts)));
-      if (Object.keys(missing).length === 0) {
-        await this.p.ensure(layout);
-        return;
-      }
-      if (missing.wood !== undefined) {
-        await this.p.go({ x: 0, y: 125 }, 6);
-        await this.p.gather("wood", Math.max(100, missing.wood), 100);
-        continue;
-      }
-      if (missing.stone !== undefined) {
-        await this.p.gather("stone", missing.stone);
-        continue;
-      }
-      if (tries > 12) {
-        throw new Error(`still short for the layout: ${JSON.stringify(missing)}`);
-      }
-      if (tries % 5 === 0) {
-        console.log(`  ${clock(this.tick)} waiting for ${JSON.stringify(missing)}`);
-      }
-      await this.tour();
-      await this.p.wait(60);
-    }
-  }
 }
 
 const p0 = (p: Player) => ({ x: p.position.x, y: p.position.y });

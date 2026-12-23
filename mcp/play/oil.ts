@@ -37,12 +37,15 @@ export const oilPoles: Plan[] = [
 export const wells: Plan[] = [
   { name: "pumpjack", x: 78.5, y: 239.5, direction: W }, { name: "pumpjack", x: 80.5, y: 236.5, direction: W }, { name: "pumpjack", x: 82.5, y: 228.5, direction: W },
 ];
-export const crudeLine: Plan[] = pipeline([[76.5, 238.5], [76.5, 235.5], [76.5, 227.5], [76.5, 225.5], [90.5, 225.5], [90.5, 73.5], [69.5, 73.5], [61.5, 73.5], [53.5, 73.5]], (_, y) => Math.abs(y - 88.5) < 1.5)
+export const crudeLine: Plan[] = pipeline([[76.5, 238.5], [76.5, 235.5], [76.5, 227.5], [76.5, 225.5], [90.5, 225.5], [90.5, 73.5], [69.5, 73.5], [61.5, 73.5], [53.5, 73.5]], (_, y) => Math.abs(y - 91.5) < 3)
   .concat(pipeline([[76.5, 235.5], [78.5, 235.5]]), pipeline([[76.5, 227.5], [80.5, 227.5]]));
 export const wellPoles: Plan[] = [
-  ...[...Array(22)].map((_, i) => small(92.5, 78.5 + 7 * i)).filter((p) => Math.abs(p.y - 88.5) > 1), small(92.5, 229.5),
+  ...[...Array(22)].map((_, i) => small(92.5, 78.5 + 7 * i)), small(92.5, 229.5),
   small(86.5, 230.5), small(82.5, 231.5), small(82.5, 234.5), small(77.5, 237.5),
 ];
+
+/** At the wells, too far for the belt: filled by hand. */
+export const wellTurrets: Plan[] = [[73, 232], [87, 232], [80, 245], [73, 243]].map(([x, y]) => ({ name: "gun-turret", x: x!, y: y! }));
 
 /** Water for sulfur, the first of the machines that need it. */
 export const water: Plan[] = [
@@ -61,7 +64,7 @@ export const refineries: Plan[] = [
  * The second recipe: light and heavy oil besides, with water. Machines come before the pipes that reach them: one that stands without
  * its recipe lets a fluid through from one pipe to another. Light oil runs on y 66.5, heavy oil on y 65.5.
  */
-export const secondRecipe: Plan[] = REFINERIES.map((x): Plan => ({ name: "oil-refinery", x, y: 70.5, direction: N, recipe: "advanced-oil-processing" }));
+export const secondRecipe: Plan[] = REFINERIES.map((x): Plan => ({ name: "oil-refinery", x, y: 70.5, direction: N, recipe: "advanced-oil-processing", change: true }));
 export const crackers: Plan[] = [
   ...lightCrackers.flatMap((x): Plan[] => [{ name: "chemical-plant", x, y: MIDDLE, direction: S, recipe: "light-oil-cracking" }, small(x + 2, MIDDLE)]),
   { name: "chemical-plant", x: heavyCracker, y: MIDDLE, direction: S, recipe: "heavy-oil-cracking" }, small(heavyCracker + 2, MIDDLE),

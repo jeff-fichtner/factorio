@@ -222,10 +222,10 @@ async function raise(p: Player): Promise<void> {
   await serve(p);
 }
 
-/** A load goes into empty chests at once: what is in the bag is lost with the next death. */
+/** A load goes at once into empty chests of the spent iron field, which the factory takes plates from: what is in the bag is lost with the next death. */
 export async function store(p: Player): Promise<void> {
   await p.survey();
-  const empty = [...p.standing.values()].filter((e) => e.name === "iron-chest" && near(e) && Object.keys(e.holds ?? {}).length === 0).sort((a, b) => far(a, p.position) - far(b, p.position));
+  const empty = [...p.standing.values()].filter((e) => e.name === "iron-chest" && e.x > 10 && e.x < 42 && e.y > 35 && e.y < 72 && Object.keys(e.holds ?? {}).length === 0).sort((a, b) => far(a, p.position) - far(b, p.position));
   for (const chest of empty) {
     const plates = await p.have("iron-plate");
     if (plates < 200) {

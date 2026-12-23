@@ -238,7 +238,9 @@ async function step(): Promise<boolean> {
   const { short } = await f.tour();
   toured = Math.round((f.tick - began + (await p.check()).tick - began) / 60);
   await f.look();
-  const upTo = last === undefined ? stages : stages.slice(0, stages.findIndex((s) => s.name === last) + 1);
+  // Once plates come from the outpost, what stood on the spent iron at home is not put up again.
+  const wanted = done.has("production-science-pack") ? stages.filter((s) => !/iron/.test(s.name)) : stages;
+  const upTo = last === undefined ? wanted : wanted.slice(0, wanted.findIndex((s) => s.name === last) + 1);
   // With hardly a plate left, what makes plates comes before all that takes them, but for the power it runs on.
   const starved = (f.stock(await p.inventory())["iron-plate"] ?? 0) < 400;
   const open = upTo.filter((s) => isOpen(s, done) && !isDone(s));

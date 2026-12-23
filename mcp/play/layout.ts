@@ -164,6 +164,18 @@ export const ironEast = smelterColumn("i", 27.5, 46.5, 70.5);
 export const ironWest = smelterColumn("i", 13.5, 46.5, 58.5);
 export const copperWest = smelterColumn("c", 1.5, 56.5, 77.5);
 export const copperEast = smelterColumn("c", 16.5, 62.5, 74.5, "stone-furnace", "west");
+/** The northern rim of the iron, which no column reaches: drills in a row that feed furnaces to their north. */
+export const ironRim: Plan[] = [
+  ...poles([[28.5, 38.5], [22.5, 38.5], [19.5, 38.5]]),
+  ...[27.5, 24.5, 21.5, 18.5, 30.5].flatMap((x): Plan[] => [
+    { name: "iron-chest", x, y: 36.5 }, { name: "inserter", x, y: 37.5, direction: S }, { name: "steel-furnace", x: x + (x === 30.5 ? 0.5 : -0.5), y: 39 }, { name: "electric-mining-drill", x, y: 41.5 },
+  ]),
+];
+/** One more on the strip beside the copper, once the row east of it is spent. */
+export const ironStrip: Plan[] = [
+  ...poles([[25.5, 62.5]]), { name: "iron-chest", x: 26.5, y: 61.5 }, { name: "inserter", x: 25.5, y: 61.5, direction: W }, { name: "steel-furnace", x: 24, y: 62 },
+  { name: "electric-mining-drill", x: 21.5, y: 61.5, direction: E },
+].map((e): Plan => ({ ...e, after: "27.5,61.5" }));
 export const ironAgain = [...secondRound("i", 27.5, ironEast), ...secondRound("i", 13.5, ironWest)];
 export const copperAgain = [...secondRound("c", 1.5, copperWest), ...secondRound("c", 16.5, copperEast)];
 /** The same smelters with furnaces twice as fast, which keep up with their drills. */

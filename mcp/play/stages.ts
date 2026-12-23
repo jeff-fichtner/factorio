@@ -1,5 +1,5 @@
 import {
-  beltEast, beltNorth, beltSouth, beltWest, blueLine, boiler, cellPlan, circuitLine, circuitPlan, coalBelt, coalChest, coalDrills, coalLine, copperEast, copperLine, copperAgain, copperWest, faster, ironAgain, ironEast, ironWest, labPoles, labs, magazines, moreCoal, piercing,
+  beltEast, beltNorth, beltSouth, beltWest, blueLine, boiler, cellPlan, circuitLine, circuitPlan, coalBelt, coalChest, coalDrills, coalLine, copperEast, copperLine, copperAgain, copperWest, faster, ironAgain, ironRim, ironStrip, ironEast, ironWest, labPoles, labs, magazines, moreCoal, piercing,
   powerLine, powerTurrets, rawStone, reserve, southLine, steelLine, steelPlan, stoneAgain, stoneField, turretsEast, turretsNorth, turretsSouth, turretsWest, turretsWestInner, water, westLine, yardTurrets,
 } from "./layout.ts";
 import * as oil from "./oil.ts";
@@ -80,6 +80,8 @@ export const stages: Stage[] = [
   { name: "faster iron", plan: [...faster(ironEast.plans), ...faster(ironWest.plans)] },
   { name: "faster copper", plan: [...faster(copperWest.plans), ...faster(copperEast.plans)] },
   ...threes("iron again", ironAgain),
+  { name: "iron rim", plan: ironRim },
+  ...threes("iron strip again", [ironStrip]),
   ...threes("copper again", copperAgain),
   { name: "stone again 0", plan: stoneAgain },
   { name: "raw stone", plan: rawStone },

@@ -31,7 +31,7 @@ const KIT: Items = { "gun-turret": 14, "firearm-magazine": 300 };
 /** Once medium biters come. */
 const LATE_KIT: Items = { "gun-turret": 20, "firearm-magazine": 400 };
 /** For a nest at the wall, near enough to fetch more from home. */
-const SMALL_KIT: Items = { "gun-turret": 9, "firearm-magazine": 160 };
+const SMALL_KIT: Items = { "gun-turret": 12, "firearm-magazine": 400 };
 
 const p = new Player();
 await p.begin(SPEED, 100_000);

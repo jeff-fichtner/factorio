@@ -1,5 +1,5 @@
 import { clearNest } from "./clear.ts";
-import type { Factory } from "./factory.ts";
+import { near, type Factory } from "./factory.ts";
 import { safeWay } from "./way.ts";
 import { at, clock, far, type Entity, type Items, type Plan, type Player, type Point } from "./player.ts";
 
@@ -222,6 +222,20 @@ async function raise(p: Player): Promise<void> {
   await serve(p);
 }
 
+/** A load goes into empty chests at once: what is in the bag is lost with the next death. */
+export async function store(p: Player): Promise<void> {
+  await p.survey();
+  const empty = [...p.standing.values()].filter((e) => e.name === "iron-chest" && near(e) && Object.keys(e.holds ?? {}).length === 0).sort((a, b) => far(a, p.position) - far(b, p.position));
+  for (const chest of empty) {
+    const plates = await p.have("iron-plate");
+    if (plates < 200) {
+      return;
+    }
+    await p.put(chest, { "iron-plate": plates - 100 });
+  }
+  console.log("  no empty chest for", await p.have("iron-plate"), "plates");
+}
+
 /** One trip: what the outpost lacks and coal for its fires out there, a load of plates back. */
 export async function trip(p: Player, f: Factory): Promise<void> {
   await outfit(p, f);
@@ -239,6 +253,7 @@ export async function trip(p: Player, f: Factory): Promise<void> {
   }
   await walk(p, OUT);
   await finish(p);
+  await store(p);
 }
 
 /** The part of a trip that begins at the outpost. */
@@ -249,7 +264,7 @@ export async function finish(p: Player): Promise<void> {
   }
   await raise(p);
   await fill(p);
-  const nest = await p.op<{ entities: Record<string, { position: Point }> }>("find", { near: { x: 490, y: -415 }, radius: 100, force: "enemy", type: ["unit-spawner", "turret"], limit: 50 });
+  const nest = await p.op<{ entities: Record<string, { position: Point }> }>("find", { near: { x: 490, y: -415 }, radius: 70, force: "enemy", type: ["unit-spawner", "turret"], limit: 50 });
   const first = Object.values(nest.entities).map((e) => e.position).sort((a, b) => far(a, p.position) - far(b, p.position))[0];
   if (first !== undefined) {
     // It would send its biters at every load that is dug here.

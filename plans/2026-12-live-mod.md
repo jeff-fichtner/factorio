@@ -126,7 +126,9 @@ iron, copper, coal, stone and water within 80 tiles of the start.
 Stopped on 2026-12-23 at tick 6,076,110. Why there was no rocket: the base was razed three times by biters, about ten hours went to
 faults in the scripts that played it, and at 28h06 it had no oil and no blue science, too far from a rocket for the 20 hours left.
 It had 69 deaths and evolution stood at 0.35. It cannot be resumed: its saves were lost after it was stopped, when the driver session
-closed that worker and its worktree with them was deleted. Its log, records and scripts are in git.
+closed that worker and its worktree with them was deleted. The logs of its scripts went with them. What is left of it is in git: this
+account and timeline, its scripts as they stood at the end (commit `6b2dfcb`), and two lines of record, its start and its one load. It has no
+line for its end, because it was stopped from outside.
 
 ### What was learned
 - **Quiet first.** With one boiler, four labs, five burner drills and science made by hand, nothing attacked from 17h03 to 22h36.
@@ -229,14 +231,35 @@ Why it did not get there:
 **Loads: one**, at 32h45 (tick 7,075,999). The character stood wedged against a cliff, where no path could start. `walk_to` got `straight` for that, and
 the game was saved, stopped and started on that same save to take the mod in. Nothing was undone by it.
 
+**The run's own record does not show the change of the mod at 32h45**: it goes by the mod's version, which had stayed the same. Since then it goes by
+the mod's files too.
+
+**What practice knew by `lua`, and the run used.** Before the counted run, a practice game made the map for about 550 tiles round the start and listed
+with `lua`, which the counted run refuses, every nest, the oil wells and how much ore the home patches hold. The plan above was built on that: the places of
+the four nest groups cleared by 1h44, the three wells to the tile, the 361,000 iron ore. So the run looked for neither nests nor oil in its opening. The first run never
+got as far as oil. The new-game preview shows a player ore, oil and nests of a seed too, but not to the tile and not the amounts.
+
+**What the reading tools show.** The run's `find` also answers for ground that has been made and is not on the map yet, and for nests and biters now standing
+where nobody looks; a player sees the last state charted. The scripts looked for nests round the base that way. At the end of the run one made piece of ground
+was not on the map, so it told of little beyond the map, but it told of nests sooner than a player would have known.
+
 **A walk that practice knowledge steered.** At 22h49 the character was sent north-west, to (-265, -300), towards an iron patch near (-384, -448).
 That patch was known only because a practice game had generated the wider map with `lua`, which the counted run refuses. The first run never saw
 it. The walk was broken off before it got there and nothing there was used. It took about two minutes of the game, and may have drawn biters home. The iron that was used was found by the run's
-own means: a walk in a circle about 560 tiles out, begun in the east. Its west and north halves passed near that patch and did not reach it. That there was iron somewhere beyond the radars' reach
-was no news to the player, though, and may have made the search start sooner than it would have.
+own walk in a circle about 560 tiles out. It began at 32h41 in the south, went round by the west and stuck at a cliff at (-539, -287), where the one load came from.
+After a death it began again from home, in the east at 32h48, and saw the iron in the north-east at 32h50. Neither half reached that patch. That there was iron
+somewhere beyond the radars' reach was no news to the player, though, and may have made the search start sooner than it would have.
 
-What the next attempt would do otherwise: radars at 3h, the outpost at 8h while the base is whole, and nests at the walls cleared the hour they settle.
-Its saves, logs, records and the Steam folder's checksums are in `C:/dev/games/factorio/out/runs/rocket-2/`; `rocket-2-end-48h00.zip` is the end.
+### What a third run would do differently
+1. Know only what a player may: a seed nobody has looked into with `lua`, or this one with all of that owned up to before its first tick.
+2. Prove the scripts from an empty start before the first tick. The radar stage, added during the second run, kept a new game from ever building its labs.
+3. Radars at 3h, and the search for more iron then, not at 25h.
+4. The outpost at 8h, while the base is whole. It hangs on medium poles, which are researched before purple science now.
+5. Turrets on the west before 10h, and a nest at the walls cleared the hour it settles, from a kit kept for that.
+6. Ore put by for concrete: 1,000 of it for the silo take 100 iron ore, which no stage brings.
+7. Saves and logs copied out of the worktree from the first minute, so that no clean-up can take them.
+
+The second run's saves, logs, records and the Steam folder's checksums are in `C:/dev/games/factorio/out/runs/rocket-2/`; `rocket-2-end-48h00.zip` is the end.
 
 Rules the scripts keep, each from a fault of the first run: every step starts by asking whether the character lives, fills turrets and fires
 before anything else, and has a limit; stages know from the game's data which technologies they wait for; nests within 210 tiles are
@@ -337,3 +360,5 @@ The throwaway reader and drive-test mods and the test client are in `out/`, not 
   opening book tells games apart by a name of their own.
 - 2026-12-23: step 7: the second fair run ended at 48h00, no rocket: the home iron ran out at 23h, and the outpost that replaced it came at 33h.
   `play/` can go back to an outpost for plates; `walk_to` has `straight`.
+- 2026-12-23: step 7: the review of both runs' scripts and tools. The outpost has tests, played in a game of its own. Live Link 0.4.0: a run
+  notices when the mod's files change under it, `terrain` adds up only ore that is on the map, and a full bag ends mining and gathering.

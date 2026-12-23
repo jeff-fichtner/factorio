@@ -60,7 +60,7 @@ A server for the AI's own game is a second registration of the same files, with 
 `run` starts one with a name. While `fair` is on, everything a player could not do is refused: `lua`, `set`, any `call`
 that is not a reading method, instant builds, data-stage changes, acting through another character, and editing
 its save. Reading stays open. The run lives in the save, so it holds after a restart. Its record has what was refused,
-the deaths, what was done beyond a player before it began, and whether mods or prototypes changed under it;
+the deaths, what was done beyond a player before it began, and whether mods, the files of Live Link or prototypes changed under it;
 its start, loads and end are lines in the library's records. Outside a run nothing is refused.
 
 ## Tools
@@ -109,7 +109,7 @@ order of building in `play/stages.ts`.
   `PLAY_SAFE`: an existing folder that gets a copy of every save. One at a time: two would pull one character two ways.
 - On each round it fills turrets and fires, builds the first stage that is not standing whole, researches what the next stages
   need, clears nests that settle close, and launches the rocket once it is ready.
-- Once purple science is known, plates come from an outpost on the iron 620 tiles north-east (`outpost.ts`): whenever they run low at home the
+- Once purple science and medium poles are known, plates come from an outpost on the iron 620 tiles north-east (`outpost.ts`): whenever they run low at home the
   character builds or repairs it, fills its fires, and carries a load back along a way that keeps off the nests (`way.ts`).
 - `tool.ts <tool> '<json>'` calls one tool of the server. `nests.ts` lists nests, `near.ts` enemies, `look.ts` buildings;
   `goto.ts`, `place.ts`, `remove.ts` and `burners.ts` do one thing by hand.

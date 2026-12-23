@@ -249,8 +249,8 @@ async function step(): Promise<boolean> {
   if (last !== undefined && upTo.every(isDone)) {
     return true;
   }
-  // The home patch is dug out: plates come from the outpost, once what brings power and coal stands.
-  if (starved && done.has("production-science-pack") && !/^(power|coal|boiler)/.test(stage?.name ?? "") && (f.stock(await p.inventory()).coal ?? 0) > 1500) {
+  // The home patch is dug out by the time purple science is known: plates come from the outpost.
+  if (done.has("production-science-pack") && (f.stock(await p.inventory())["iron-plate"] ?? 0) < 1000) {
     say("to the outpost for iron");
     f.keep = {};
     await trip(p, f);

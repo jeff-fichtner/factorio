@@ -229,6 +229,17 @@ describe("the body", () => {
     assert.deepEqual(state, { status: "failed", reason: "stuck" });
   });
 
+  it("ends mining when the inventory has no room for what it gives", async () => {
+    await go(-60, 30);
+    await give({ "stone-wall": 1 });
+    const wall = await build("stone-wall", -58, 30);
+    await lua('storage.own.remove_item{name="stone-wall", count=100000} storage.own.insert{name="coal", count=100000}');
+    const { status, detail } = await call("mine", { entity: wall, wait: 5 });
+    await lua('storage.own.remove_item{name="coal", count=100000}');
+    assert.equal(status, "failed", JSON.stringify(detail));
+    assert.match(detail.reason, /no room in the inventory for stone-wall/);
+  });
+
   it("picks up what lies on the ground", async () => {
     await lua('game.surfaces.nauvis.spill_item_stack{position=storage.own.position, stack={name="copper-plate", count=6}}');
     assert.equal((await call("pick_up")).detail.gained, 6);

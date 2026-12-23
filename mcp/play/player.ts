@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Link } from "../src/link.ts";
+import { GameError, Link } from "../src/link.ts";
 import { OwnGame } from "../src/own-game.ts";
 import { size } from "./pipes.ts";
 
@@ -11,7 +11,9 @@ export interface Point { x: number; y: number }
 export type Items = Record<string, number>;
 export interface Entity { $handle: number; name: string; type: string; x: number; y: number; direction: number; status?: string; recipe?: string; made?: number; holds?: Items; fluids?: Record<string, number>; health?: number }
 /** Something that is to stand somewhere. */
-export interface Plan { name: string; x: number; y: number; direction?: number; recipe?: string; type?: string; role?: string; filters?: string[]; /** What it is given as it is built, of what is at hand. */ items?: Items; /** The recipe is set on what stands there already, too. */ change?: boolean }
+export interface Plan { name: string; x: number; y: number; direction?: number; recipe?: string; type?: string; role?: string; filters?: string[]; /** What it is given as it is built, of what is at hand. */ items?: Items; /** The recipe is set on what stands there already, too. */ change?: boolean; /** The row of drills it stands in: wanted until the ore of that row is spent. */ row?: string; /** The row it takes over from, once that is spent. */ after?: string }
+/** A row of drills by the ore they dig, the drill that digs what they leave between them, and the chest that takes over what the row's own holds. */
+export interface Row { drills: Plan[]; next: Plan; store: Plan }
 interface Task { status: string; detail?: unknown }
 
 function settings(): Record<string, string> {
@@ -36,6 +38,9 @@ export const far = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 export class Player {
   readonly link: Link;
   readonly game: OwnGame;
+  /** Each row of drills by its name. */
+  rows = new Map<string, Row>();
+
   /** The data folder of the game played. */
   readonly data: string;
   position: Point = { x: 0, y: 0 };
@@ -137,7 +142,7 @@ export class Player {
     return list;
   }
 
-  async task(id: number, seconds = 600): Promise<Task> {
+  async task(id: number, seconds = 60): Promise<Task> {
     const until = Date.now() + seconds * 1000;
     for (;;) {
       const state = await this.op<Task>("task", { task: id });
@@ -165,7 +170,10 @@ export class Player {
       if (far(this.position, to) <= within) {
         return;
       }
-      // Held up by something the pathfinder thought passable: from a few tiles aside it finds another way.
+      // Held up by something the pathfinder thought passable: a rock or a wreck is mined, and from a few tiles aside there is another way.
+      if (await this.clearGround({ name: "iron-chest", x: this.position.x, y: this.position.y })) {
+        continue;
+      }
       const angle = Math.random() * 2 * Math.PI;
       const aside = { x: this.position.x + 5 * Math.cos(angle), y: this.position.y + 5 * Math.sin(angle) };
       const step = await this.op<{ task: number }>("walk_to", { position: aside, radius: 2 });
@@ -330,6 +338,9 @@ export class Player {
       }
     }
     for (const e of this.inTheWay(plan)) {
+      if (e.name === "iron-chest" && plan.after !== undefined) {
+        await this.empty(e, this.rows.get(plan.after)!.store);
+      }
       await this.mineEntity(e);
     }
     await this.go(plan, 8.5);
@@ -373,7 +384,7 @@ export class Player {
   inTheWay(plan: Plan): Entity[] {
     const [w, h] = size(plan);
     return [...this.standing.values()].filter((e) => {
-      if (!["burner-mining-drill", "stone-furnace", "iron-chest"].includes(e.name) || (e.name === plan.name && at(e) === at(plan))) {
+      if ((plan.after === undefined && !["burner-mining-drill", "stone-furnace", "iron-chest"].includes(e.name)) || (e.name === plan.name && at(e) === at(plan))) {
         return false;
       }
       const [ew, eh] = size(e);
@@ -437,9 +448,22 @@ export class Player {
     return todo.length;
   }
 
+  /** Whether the drills of a row have dug all they reach. */
+  spent(name: string): boolean {
+    const row = this.rows.get(name);
+    if (row === undefined) {
+      throw new Error(`no row ${name}`);
+    }
+    if (this.standing.get(at(row.next))?.name === row.next.name) {
+      return true;
+    }
+    return row.drills.every((d) => this.barren.has(at(d)) || this.standing.get(at(d))?.status === "no_minable_resources");
+  }
+
   /** What of a layout does not stand yet, each place once: two parts of a layout may share a pole. */
   missing(layout: Plan[]): Plan[] {
-    const places = new Map(layout.map((p) => [at(p), p]));
+    const now = layout.filter((p) => (p.row === undefined || !this.spent(p.row)) && (p.after === undefined || this.spent(p.after)));
+    const places = new Map(now.map((p) => [at(p), p]));
     return [...places.values()].filter((p) => {
       const there = this.standing.get(at(p));
       return !this.barren.has(at(p)) && (there === undefined || (there.name !== p.name && BETTER[p.name] !== there.name) || p.change === true && there.recipe !== p.recipe);
@@ -458,8 +482,23 @@ export class Player {
     return taken;
   }
 
+  async empty(chest: Entity, into: Point): Promise<void> {
+    const store = this.standing.get(at(into));
+    if (store === undefined) {
+      throw new GameError(`no chest at ${at(into)} for what ${at(chest)} holds`);
+    }
+    // A bag nearly full takes it in a few loads.
+    for (let load = 0; load < 8; load++) {
+      const taken = await this.take(chest);
+      if (Object.keys(taken).length === 0) {
+        return;
+      }
+      await this.put(store, taken);
+    }
+  }
+
   async mineEntity(entity: Entity): Promise<void> {
-    await this.go(entity, 7);
+    await this.go(entity, 8.5);
     const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: entity.$handle } });
     await this.task(task);
     this.standing.delete(at(entity));

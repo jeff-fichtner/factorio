@@ -1,6 +1,6 @@
 import {
-  beltEast, beltNorth, beltSouth, beltWest, blueLine, boiler, cellPlan, circuitLine, circuitPlan, coalBelt, coalChest, coalDrills, coalLine, copperEast, copperLine, copperWest, faster, ironEast, ironWest, labPoles, labs, magazines, moreCoal, piercing,
-  powerLine, powerTurrets, reserve, southLine, steelLine, steelPlan, stoneField, turretsEast, turretsNorth, turretsSouth, turretsWest, water, westLine, yardTurrets,
+  beltEast, beltNorth, beltSouth, beltWest, blueLine, boiler, cellPlan, circuitLine, circuitPlan, coalBelt, coalChest, coalDrills, coalLine, copperEast, copperLine, copperAgain, copperWest, faster, ironAgain, ironEast, ironWest, labPoles, labs, magazines, moreCoal, piercing,
+  powerLine, powerTurrets, rawStone, reserve, southLine, steelLine, steelPlan, stoneAgain, stoneField, turretsEast, turretsNorth, turretsSouth, turretsWest, water, westLine, yardTurrets,
 } from "./layout.ts";
 import * as oil from "./oil.ts";
 import type { Items, Plan, Point } from "./player.ts";
@@ -17,17 +17,21 @@ export const research: { wanted: string[]; extra?: Items }[] = [
   { wanted: ["automation", "logistic-science-pack"] },
   { wanted: ["physical-projectile-damage-1", "steel-processing", "weapon-shooting-speed-1", "fast-inserter", "automation-2", "advanced-material-processing", "repair-pack"] },
   { wanted: ["heavy-armor", "physical-projectile-damage-2", "weapon-shooting-speed-2", "military-science-pack"], extra: { "steel-plate": 200 } },
-  { wanted: ["oil-gathering", "physical-projectile-damage-3", "weapon-shooting-speed-3"], extra: { "steel-plate": 400 } },
-  { wanted: ["plastics", "sulfur-processing", "chemical-science-pack", "research-speed-1"], extra: { "steel-plate": 400 } },
-  { wanted: ["advanced-oil-processing", "lubricant", "low-density-structure", "physical-projectile-damage-4", "weapon-shooting-speed-4"], extra: { "steel-plate": 400 } },
+  { wanted: ["oil-gathering", "plastics", "sulfur-processing", "chemical-science-pack"], extra: { "steel-plate": 400 } },
+  { wanted: ["mining-productivity-1", "physical-projectile-damage-3", "weapon-shooting-speed-3", "research-speed-1"], extra: { "steel-plate": 400 } },
+  { wanted: ["advanced-oil-processing", "lubricant", "low-density-structure", "mining-productivity-2"], extra: { "steel-plate": 400 } },
   { wanted: ["railway", "advanced-material-processing-2", "productivity-module", "production-science-pack", "utility-science-pack", "research-speed-2"], extra: { "steel-plate": 400 } },
-  { wanted: ["rocket-fuel", "concrete", "rocket-silo"], extra: { "steel-plate": 1200, "processing-unit": 1200, "low-density-structure": 1000, "rocket-fuel": 1000, "electric-engine-unit": 200, concrete: 1000, pipe: 100 } },
+  { wanted: ["rocket-fuel", "concrete", "physical-projectile-damage-4", "weapon-shooting-speed-4"], extra: { "steel-plate": 1200, "processing-unit": 400, "low-density-structure": 400, "rocket-fuel": 200, "electric-engine-unit": 200, concrete: 1000, pipe: 100 } },
+  { wanted: ["rocket-silo"], extra: { "steel-plate": 1200, "processing-unit": 1200, "low-density-structure": 1000, "rocket-fuel": 1000, "electric-engine-unit": 200, concrete: 1000, pipe: 100 } },
 ];
 
 const cells = (machine: string, list: [string, number, number][]): Plan[] => list.flatMap(([recipe, col, row]) => cellPlan({ recipe, machine, col, row }));
 const FIRST = "assembling-machine-1", SECOND = "assembling-machine-2";
 /** Turrets come after the belt that fills them, which waits for the machine that makes the magazines. */
 const spread = (name: string, parts: Plan[][]): Stage[] => parts.map((plan, i) => ({ name: `${name} ${i}`, plan, after: "automation" }));
+
+/** Three rows at a time: what their chests hold has to fit in the bag. */
+const threes = (name: string, rows: Plan[][]): Stage[] => rows.flatMap((_, i) => (i % 3 === 0 ? [{ name: `${name} ${i / 3}`, plan: rows.slice(i, i + 3).flat() }] : []));
 
 export const stages: Stage[] = [
   { name: "power", plan: [...water, ...boiler(0, "top"), ...reserve, ...powerLine, ...labPoles] },
@@ -74,6 +78,10 @@ export const stages: Stage[] = [
   { name: "more steel", plan: [0, 1, 2, 3, 4].flatMap((col) => steelPlan(col, 1, "steel-furnace")) },
   { name: "faster iron", plan: [...faster(ironEast.plans), ...faster(ironWest.plans)] },
   { name: "faster copper", plan: [...faster(copperWest.plans), ...faster(copperEast.plans)] },
+  ...threes("iron again", ironAgain),
+  ...threes("copper again", copperAgain),
+  { name: "stone again 0", plan: stoneAgain },
+  { name: "raw stone", plan: rawStone },
   { name: "engines", plan: cells(SECOND, [["pipe", 0, 5], ["engine-unit", 1, 0], ["engine-unit", 1, 1], ["iron-gear-wheel", 1, 7]]) },
   { name: "wells", plan: [...oil.oilPoles, ...oil.wellPoles, ...oil.wells, ...oil.wellTurrets] },
   { name: "boiler 4", plan: boiler(0, "bottom") },
@@ -95,6 +103,7 @@ export const stages: Stage[] = [
   { name: "low density", plan: cells(SECOND, [["low-density-structure", 1, 8], ["low-density-structure", 1, 9], ["low-density-structure", 1, 10]]) },
   { name: "processing units", plan: [...oil.processingUnits, ...oil.batteries, ...oil.electricMotors] },
   { name: "robots and yellow science", plan: cells(SECOND, [["flying-robot-frame", 2, 10], ["utility-science-pack", 3, 10]]) },
+  { name: "more science", plan: cells(SECOND, [["production-science-pack", 1, 11], ["production-science-pack", 1, 12], ["productivity-module", 1, 13], ["utility-science-pack", 2, 11], ["advanced-circuit", 3, -4], ["advanced-circuit", 3, -3], ["chemical-science-pack", 0, 9], ["chemical-science-pack", 0, 10]]) },
   { name: "boiler 7", plan: boiler(3, "bottom") },
   { name: "rocket fuel", plan: [...oil.solidFuel, ...oil.rocketFuels] },
   { name: "concrete", plan: oil.concreteCell },

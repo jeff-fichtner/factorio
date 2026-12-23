@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Plan } from "./player.ts";
+import type { Plan, Row } from "./player.ts";
 
 /** Where everything stands on this map (seed 1014). Water is to the east, coal west, iron and copper south. */
 
@@ -130,15 +130,59 @@ export function smelterColumn(ore: "i" | "c" | "s", cx: number, from: number, to
   return { plans, units };
 }
 
+/** Every row of smelters by name, for telling when its ore is spent. */
+export const rows = new Map<string, Row>();
+
+/** The second round of a column: in each row a drill on the strip between the two spent ones, feeding the same furnace from its other side. */
+function secondRound(ore: "i" | "c", cx: number, column: { plans: Plan[][] }): Plan[][] {
+  const out: Plan[][] = [];
+  for (const plan of column.plans) {
+    const drills = plan.filter((e) => e.name === "electric-mining-drill");
+    const cy = drills[0]?.y;
+    if (cy === undefined) {
+      continue;
+    }
+    const under = oreUnder(cx + 5, cy);
+    if ((under[ore] ?? 0) < 13 || Object.keys(under).length !== 1) {
+      continue;
+    }
+    const name = `${cx},${cy}`;
+    const next: Plan = { name: "electric-mining-drill", x: cx + 5, y: cy, direction: W, after: name };
+    const store: Plan = { name: "iron-chest", x: cx, y: cy, after: name };
+    rows.set(name, { drills, next, store });
+    plan.filter((e) => !e.name.endsWith("pole")).forEach((e) => { e.row = name; });
+    out.push([
+      store, { name: "steel-furnace", x: cx + 2.5, y: cy + 0.5, after: name }, next, { name: "inserter", x: cx + 1, y: cy, direction: E, after: name },
+    ]);
+  }
+  return out;
+}
+
 /** From the engines down to the iron. */
 export const southLine: Plan[] = poles([[37.5, 3.5], [40.5, 9.5], [40.5, 16.5], [40.5, 22.5], [40.5, 29.5], [37.5, 35.5], [33.5, 41.5]]);
 export const ironEast = smelterColumn("i", 27.5, 46.5, 70.5);
 export const ironWest = smelterColumn("i", 13.5, 46.5, 58.5);
 export const copperWest = smelterColumn("c", 1.5, 56.5, 77.5);
 export const copperEast = smelterColumn("c", 16.5, 62.5, 74.5, "stone-furnace", "west");
+export const ironAgain = [...secondRound("i", 27.5, ironEast), ...secondRound("i", 13.5, ironWest)];
+export const copperAgain = [...secondRound("c", 1.5, copperWest), ...secondRound("c", 16.5, copperEast)];
 /** The same smelters with furnaces twice as fast, which keep up with their drills. */
 export const faster = (plans: Plan[][]): Plan[] => plans.flat().map((e) => (e.name === "stone-furnace" ? { ...e, name: "steel-furnace" } : e));
 export const stoneField = smelterColumn("s", -50.5, -19.5, -13.5);
+
+/** Stone as it is, for rails: drills that fill a chest themselves, on the rims of the field and, once its rows are spent, between them. */
+export const rawStone: Plan[] = [
+  ...[-22.5, -9.5].flatMap((y): Plan[] => [{ name: "iron-chest", x: -47.5, y }, { name: "electric-mining-drill", x: -45.5, y, direction: W }]),
+  ...poles([[-47.5, -21.5], [-47.5, -10.5]]),
+];
+export const stoneAgain: Plan[] = stoneField.plans.flatMap((plan) => {
+  const drills = plan.filter((e) => e.name === "electric-mining-drill"), cy = drills[0]!.y, name = `stone ${cy}`;
+  const next: Plan = { name: "electric-mining-drill", x: -45.5, y: cy, direction: W, after: name };
+  const store: Plan = { name: "iron-chest", x: -50.5, y: cy, after: name };
+  rows.set(name, { drills, next, store });
+  plan.filter((e) => !e.name.endsWith("pole")).forEach((e) => { e.row = name; });
+  return [store, { name: "iron-chest", x: -47.5, y: cy, after: name }, next];
+});
 
 /** Coal for the furnaces and the first boilers, dug into a chest. */
 export const coalLine: Plan[] = poles([[-13.5, 4.5], [-13.5, 10.5], [-13.5, 17.5], [-13.5, 24.5], [-13.5, 30.5], [-13.5, 36.5], [-16.5, 39.5]]);

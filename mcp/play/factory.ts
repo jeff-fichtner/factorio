@@ -236,7 +236,12 @@ export class Factory {
   async study(done: Set<string>): Promise<{ left: string[]; current?: string; progress: number }> {
     const left = path(this.wanted, done);
     const state = await this.p.op<{ research: { current?: string; progress: number } }>("state");
-    if (state.research.current === undefined) {
+    // Packs are made for what is wanted now: anything else at the head of the queue would wait for its packs for ever.
+    const astray = state.research.current !== undefined && left.length > 0 && !left.includes(state.research.current);
+    if (astray) {
+      await this.p.op("research", { action: "cancel" });
+    }
+    if (state.research.current === undefined || astray) {
       const { queue } = await this.p.op<{ queue: unknown }>("research", { action: "list" });
       if (Object.keys(queue as object).length === 0) {
         for (const name of researchable(left, done).slice(0, 6)) {
@@ -371,8 +376,28 @@ export class Factory {
     await this.#dig(needs, stations, held);
     const { short, delivered } = await this.haul(needs, stations, held);
     await p.settle();
+    await this.#unload();
     await this.#mend();
     return { short, delivered };
+  }
+
+  /** Puts back what fills the bag after furnaces and chests were taken down: with no room left nothing can be hauled or mined. */
+  async #unload(): Promise<void> {
+    const held = await this.p.inventory();
+    const sources = this.#sources(this.stations());
+    const room = (e: Entity) => 3000 - Object.entries(e.holds ?? {}).reduce((sum, [item, n]) => sum + (n * 100) / stackOf(item), 0);
+    for (const [item, keep] of Object.entries({ "iron-ore": 0, "copper-ore": 0, "iron-plate": 800, "copper-plate": 800, "stone-brick": 200, stone: 200, coal: 400 })) {
+      const chests = (sources.get(item.replace("-ore", "-plate")) ?? []).filter((e) => e.name === "iron-chest").sort((x, y) => room(y) - room(x));
+      let left = held[item] ?? 0;
+      for (const e of chests) {
+        if (left < keep + 200 || room(e) < 200) {
+          break;
+        }
+        const put = await this.p.put(e, { [item]: left - keep });
+        left -= put[item] ?? 0;
+        e.holds![item] = (e.holds![item] ?? 0) + (put[item] ?? 0);
+      }
+    }
   }
 
   /** Repairs the turrets that suffered most, a few on each tour. */

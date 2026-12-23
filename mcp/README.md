@@ -102,13 +102,15 @@ tools in place. The mod's own files come in with `restart_game`.
   where, and the opening step it was), per outcome judged, and per research step seen done.
 
 ## Playing a run by script
-`play/` holds scripts that play one map, seed 1014, with the same requests the tools send. They read `.env.own`, a settings file
-like `.env` with a port and data folder of its own. Coordinates are in `play/layout.ts`, the order of building in `play/stages.ts`.
-- `main.ts` tours the factory, fills machines and turrets, builds the next stage and researches; `go.sh` runs it and says how
-  things stand.
-- `creep.ts` clears a nest with turrets carried forward, `nests.ts` lists nests, `near.ts` enemies, `look.ts` buildings.
-- `loot.ts` and `corpses.ts` fetch what a dead character left; `bait.ts` draws biters to turrets.
-- `quiet.ts`, `01-burner.ts` and `stock.ts` start again from bare hands.
+`play/` holds scripts that play one map, seed 1014, with the same requests the tools send. Each needs `PLAY_SETTINGS`: the name of a
+settings file like `.env`, with a port and a data folder of its own. Coordinates are in `play/layout.ts` and `play/oil.ts`, the
+order of building in `play/stages.ts`.
+- `play.ts <real seconds> [last stage]` plays from bare hands to the launch, and goes on where the game stands when started again. It also needs
+  `PLAY_SAFE`: an existing folder that gets a copy of every save. One at a time: two would pull one character two ways.
+- On each round it fills turrets and fires, builds the first stage that is not standing whole, researches what the next stages
+  need, clears nests that settle close, and launches the rocket once it is ready.
+- `tool.ts <tool> '<json>'` calls one tool of the server. `nests.ts` lists nests, `near.ts` enemies, `look.ts` buildings;
+  `goto.ts`, `place.ts`, `remove.ts` and `burners.ts` do one thing by hand.
 
 ## Checks
 `npm run check` type-checks and runs the tests, each file with a game and a data folder of its own, four at a

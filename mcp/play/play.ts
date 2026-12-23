@@ -5,6 +5,7 @@ import { clearNest } from "./clear.ts";
 import { Factory, neededFor, near } from "./factory.ts";
 import { burners } from "./opening.ts";
 import { add, clock, Died, far, Player, type Entity, type Items, type Point } from "./player.ts";
+import { rows } from "./layout.ts";
 import { research, stages, type Stage } from "./stages.ts";
 
 /**
@@ -133,6 +134,7 @@ async function sweep(where: Point[], kit: Items): Promise<Items> {
   return {};
 }
 
+p.rows = rows;
 const isDone = (s: Stage) => s.plan !== undefined ? p.missing(s.plan).length === 0 : s.nests!.every((n) => cleared.has(`${n.x},${n.y}`));
 /** What the stage in hand lacks and machines make, so that they make it. */
 let ordered: Items = {};

@@ -381,6 +381,11 @@ STEP.mine = function(task, player)
     finish_mining(task, player, "failed", { reason = "out of reach", position = entity.position })
     return
   end
+  -- With no room for it the game mines on for ever and gives nothing.
+  if task.product ~= nil and not player.can_insert{ name = task.product } then
+    finish_mining(task, player, "failed", { reason = "no room in the inventory for " .. task.product, gained = player.get_item_count(task.product) - task.before })
+    return
+  end
   -- Mining takes what is on top at the spot: a building standing on the ore would be mined instead.
   -- The selection itself is not compared, because in a game with a window the mouse moves it too.
   if entity.type == "resource" then

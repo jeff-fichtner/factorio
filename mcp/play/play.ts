@@ -310,6 +310,11 @@ while (Date.now() < until && !finished) {
   } catch (error) {
     if (error instanceof Died) {
       console.log(clock(f.tick), "died at", Math.round(p.position.x), Math.round(p.position.y));
+      if (sweeping.length > 0) {
+        // The nest won: the factory gets an hour of care before the next try, instead of one lost kit after another.
+        sweeping = [];
+        lastSweep = f.tick + 15 * 3600;
+      }
       await recover().catch((e: Error) => { if (!(e instanceof Died)) { throw e; } });
     } else if (error instanceof GameError || /could not walk|no way off|not enough to make more|nothing else gives/.test((error as Error).message)) {
       // What biters destroyed since the last look is not there to be walked to or filled; the next step goes by what stands.

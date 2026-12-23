@@ -342,6 +342,10 @@ export class Player {
       if (e.name === "iron-chest" && plan.after !== undefined) {
         const { store } = this.rows.get(plan.after)!;
         if (this.standing.get(at(store)) === undefined) {
+          if ((await this.have(store.name)) === 0) {
+            // The next round brings one.
+            return undefined;
+          }
           await this.build(store);
         }
         await this.empty(e, store);

@@ -498,15 +498,21 @@ export class Factory {
     }
   }
 
-  /** Digs iron ore by hand and puts it into furnaces that stand idle on the iron: the way out when no drill is left to make plates for a drill. */
+  /** Brings iron ore, from chests where there is some and dug by hand where not, to furnaces that stand idle on the iron: the way out when no drill feeds them. */
   async ironByHand(count: number): Promise<void> {
-    const idle = this.#all.filter((e) => e.name.endsWith("furnace") && e.x > 10 && e.x < 42 && e.y > 44 && e.y < 72 && (e.holds?.["iron-ore"] ?? 0) === 0).slice(0, 5);
+    const idle = this.#all.filter((e) => e.name.endsWith("furnace") && e.x > 10 && e.x < 42 && e.y > 44 && e.y < 72 && (e.holds?.["iron-ore"] ?? 0) === 0).slice(0, 12);
     if (idle.length === 0) {
       return;
     }
-    console.log(`  ${clock(this.tick)} digs ${count} iron ore by hand`);
-    await this.p.go({ x: 25, y: 44 }, 6);
-    await this.p.gather("iron-ore", count, 40);
+    const stored = this.stock({})["iron-ore"] ?? 0;
+    if (stored >= count) {
+      await this.fetch({ "iron-ore": Math.min(stored, 50 * idle.length) });
+      count = await this.p.have("iron-ore");
+    } else {
+      console.log(`  ${clock(this.tick)} digs ${count} iron ore by hand`);
+      await this.p.go({ x: 25, y: 44 }, 6);
+      await this.p.gather("iron-ore", count, 40);
+    }
     const coal = await this.p.have("coal");
     if (coal < 5 * idle.length) {
       await this.fetch({ coal: 100 });

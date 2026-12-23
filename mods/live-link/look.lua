@@ -209,7 +209,7 @@ return function(link)
   -- What a tile is drawn as on the map, by what matters for building there.
   local ORES = { ["iron-ore"] = "i", ["copper-ore"] = "c", coal = "k", stone = "s", ["crude-oil"] = "O", ["uranium-ore"] = "u" }
 
-  -- An area of the map as rows of characters, a tile each: ore by its letter, water ~, cliffs #, trees t, rocks o, own
+  -- An area of the map as rows of characters, a tile each: ore by its letter (r where it has none), water ~, cliffs #, trees t, rocks o, own
   -- buildings B, anything of others X, free ground a dot. Where the map is not drawn yet, a question mark.
   OPS.terrain = function(request)
     local body = link.body(request)
@@ -240,8 +240,10 @@ return function(link)
     for _, entity in pairs(surface.find_entities_filtered{ area = area }) do
       local letter
       if entity.type == "resource" then
-        letter = ORES[entity.name] or "?"
-        ore[entity.name] = (ore[entity.name] or 0) + entity.amount
+        letter = ORES[entity.name] or "r"
+        if link.on_map(force, surface, entity.position) then
+          ore[entity.name] = (ore[entity.name] or 0) + entity.amount
+        end
       elseif entity.type == "tree" then
         letter = "t"
       elseif entity.type == "cliff" then

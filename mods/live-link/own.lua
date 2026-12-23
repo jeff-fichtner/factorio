@@ -302,12 +302,24 @@ return function(link)
     return {
       on = true, game = link.game_name(request), name = run.name, fair = run.fair, seed = seed(), started_tick = run.started_tick, tick = game.tick,
       deaths = (storage.deaths or 0) - run.deaths_before, refused = run.refused, before = run.before,
-      changed = run.changed, prototypes = run.prototypes, console_command_used = game.console_command_used,
+      changed = run.changed, prototypes = run.prototypes, mod_files = run.mod_files, console_command_used = game.console_command_used,
       rockets_launched = game.forces.player.rockets_launched, ended = storage.runs or {},
     }
   end
 
+  -- The mod's own files, as a sum the server works out: two copies of one version may differ.
+  local function compare_mod_files(run, files)
+    if run == nil or files == nil then
+      return
+    end
+    if run.mod_files ~= nil and run.mod_files ~= files then
+      table.insert(run.changed, { tick = game.tick, mod_files = files })
+    end
+    run.mod_files = files
+  end
+
   OPS.run = function(request)
+    compare_mod_files(storage.run, request.mod_files)
     if request.action == "start" then
       if storage.run ~= nil then
         error("the run " .. storage.run.name .. " is on: end it first")
@@ -317,7 +329,7 @@ return function(link)
         deaths_before = storage.deaths or 0,
         -- What was done in this game before the run that a player could not do.
         before = { beyond_a_player = storage.beyond or {}, runs = #(storage.runs or {}), console_command_used = game.console_command_used },
-        prototypes = prototypes_in_force(), changed = {},
+        prototypes = prototypes_in_force(), mod_files = request.mod_files, changed = {},
       }
     elseif request.action == "end" then
       if storage.run == nil then

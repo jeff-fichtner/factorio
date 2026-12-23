@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { cost, Library, type LayoutEntity, type Point } from "./library.ts";
-import { text, type RunState, type ToolContext } from "./tool-context.ts";
+import { cost, type LayoutEntity, type Point } from "./library.ts";
+import { text, type ToolContext } from "./tool-context.ts";
 
 /** What a player does with their hands, as tools: each acts through the character, in reach, from its inventory. */
 
@@ -116,7 +116,7 @@ export function registerPlayerTools(context: ToolContext): void {
   }, async (args) => text(await link.request("survey", args, 30_000)));
 
   server.registerTool("terrain", {
-    description: "An area of the map as rows of characters, one a tile: i iron, c copper, k coal, s stone, u uranium, O oil, ~ water, # cliff, t tree, o rock, B own building, X another force's, . free, ? not on the map yet.",
+    description: "An area of the map as rows of characters, one a tile: i iron, c copper, k coal, s stone, u uranium, O oil, ~ water, # cliff, r any other resource, t tree, o rock, B own building, X another force's, . free, ? not on the map yet. The ore added up is that on the map.",
     inputSchema: { player, character, area },
   }, async (args) => text(await link.request("terrain", args, 30_000)));
 
@@ -154,6 +154,10 @@ export function registerPlayerTools(context: ToolContext): void {
         const state = await waitFor(context, task, Math.max(0, until - Date.now()));
         if (state.status === "running") {
           await link.request("cancel", { task });
+        } else if (/^no room/.test((state.detail as { reason?: string } | undefined)?.reason ?? "")) {
+          // No other source changes that.
+          problems.push((state.detail as { reason: string }).reason);
+          break;
         } else if (state.status !== "done") {
           skip.push(source.key);
           problems.push(`${source.name} at ${source.position.x},${source.position.y}: ${JSON.stringify(state.detail)}`);
@@ -392,7 +396,7 @@ export function registerPlayerTools(context: ToolContext): void {
     if (action === "start" && (name === undefined || fair === undefined)) {
       throw new Error("start needs name and fair");
     }
-    const state = (await link.request("run", { action, name, fair, new_game_name: Library.newId() })) as RunState;
+    const state = await context.run({ action, name, fair });
     if (action !== "status") {
       context.recordRun(action === "start" ? "started" : "ended", state);
     }

@@ -26,7 +26,7 @@ describe("reading and changing anything", () => {
   it("answers a ping with the protocol and the tick", async () => {
     const answer = (await link.request("ping")) as { protocol: string; tick: number; version: string };
     assert.equal(answer.protocol, "LL1");
-    assert.equal(answer.version, "0.3.0");
+    assert.equal(answer.version, "0.4.0");
     assert.ok(answer.tick > 0);
   });
 

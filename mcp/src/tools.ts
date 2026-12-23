@@ -12,7 +12,7 @@ import { Link } from "./link.ts";
 import { OwnGame } from "./own-game.ts";
 import { registerOwnGameTools } from "./own-game-tools.ts";
 import { PartlyBuilt, placeAsPlayer, registerPlayerTools, waitFor } from "./player-tools.ts";
-import { text, type ToolContext } from "./tool-context.ts";
+import { text, type RunState, type ToolContext } from "./tool-context.ts";
 
 const config = loadConfig();
 const api = new ApiReference(config.install);
@@ -34,6 +34,7 @@ const character = handle.optional().describe("A character entity to act with in 
 
 const context: ToolContext = {
   server, link, handle, position, player, character,
+  run: async (args) => (await link.request("run", { ...args, new_game_name: Library.newId(), mod_files: dataStage.modFiles() })) as RunState,
   recordRun: (event, { game, name, fair, seed, tick }) => library.record({ kind: "run", event, at: new Date().toISOString(), game, seed, tick, name, fair }),
 };
 

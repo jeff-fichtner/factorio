@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface DataChange { name: string; code: string }
@@ -18,6 +19,15 @@ export class DataStage {
   list(): DataChange[] {
     const file = join(this.#folder, "changes.json");
     return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as DataChange[]) : [];
+  }
+
+  /** A sum over the files of the game's copy of Live Link, but for the changes, which the game tells of itself. */
+  modFiles(): string {
+    const sum = createHash("sha256");
+    for (const file of readdirSync(this.#folder).filter((f) => !f.startsWith("changes.")).sort()) {
+      sum.update(`${file}\0`).update(readFileSync(join(this.#folder, file)));
+    }
+    return sum.digest("hex").slice(0, 16);
   }
 
   /** Adds a change, or replaces the one with its name in place. */

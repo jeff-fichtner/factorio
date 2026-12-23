@@ -187,8 +187,8 @@ async function raise(p: Player): Promise<void> {
   }
   const arm = async () => {
     for (const e of p.missing(guard)) {
-      const { "iron-plate": plates = 0, "gun-turret": turrets = 0, "firearm-magazine": magazines = 0 } = await p.inventory();
-      if (plates < (turrets > 0 ? 0 : 60) + (magazines >= 10 ? 0 : 40)) {
+      const { "iron-plate": plates = 0, "gun-turret": turrets = 0, "firearm-magazine": magazines = 0, "copper-plate": copper = 0 } = await p.inventory();
+      if ((turrets === 0 && copper < 10) || plates < (turrets > 0 ? 0 : 60) + (magazines >= 10 ? 0 : 40)) {
         return;
       }
       await p.craft({ "gun-turret": 1 });
@@ -241,7 +241,7 @@ export async function trip(p: Player, f: Factory): Promise<void> {
   await outfit(p, f);
   const stands = [...p.standing.values()].some((e) => e.name === "electric-mining-drill" && here(e));
   if (stands) {
-    await f.fetch({ coal: 1500, "solid-fuel": 300, "gun-turret": 4, "firearm-magazine": 150 });
+    await f.fetch({ coal: 1500, "solid-fuel": 300, "gun-turret": 4, "firearm-magazine": 150, "copper-plate": 150 });
     const coal = await p.have("coal");
     if (coal < COAL) {
       // Each piece of it is some fourteen plates: worth digging by hand when the stores hold none.
@@ -256,6 +256,14 @@ export async function trip(p: Player, f: Factory): Promise<void> {
   await store(p);
 }
 
+/** Home by the safe way with what is at hand, if a trip was broken off out there: the shortest way leads through nests. */
+export async function comeHome(p: Player): Promise<void> {
+  if (!near(p.position)) {
+    await walk(p, HOME);
+    await store(p);
+  }
+}
+
 /** The part of a trip that begins at the outpost. */
 export async function finish(p: Player): Promise<void> {
   const { entities } = await p.op<{ entities: Record<string, Entity & { position: Point }> }>("find", { near: p.position, radius: 90, type: "character-corpse", limit: 5 });
@@ -266,7 +274,8 @@ export async function finish(p: Player): Promise<void> {
   await fill(p);
   const nest = await p.op<{ entities: Record<string, { position: Point }> }>("find", { near: { x: 490, y: -415 }, radius: 70, force: "enemy", type: ["unit-spawner", "turret"], limit: 50 });
   const first = Object.values(nest.entities).map((e) => e.position).sort((a, b) => far(a, p.position) - far(b, p.position))[0];
-  if (first !== undefined) {
+  const { "gun-turret": turrets = 0, "copper-plate": copper = 0 } = await p.inventory();
+  if (first !== undefined && copper >= 10 * (12 - turrets)) {
     // It would send its biters at every load that is dug here.
     await p.craft({ "gun-turret": 12 });
     console.log("  the nest by the outpost", (await clearNest(p, first.x, first.y, 35)) ? "is cleared" : "is not cleared");

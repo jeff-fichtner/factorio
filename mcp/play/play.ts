@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GameError } from "../src/link.ts";
 import { clearNest } from "./clear.ts";
-import { trip } from "./outpost.ts";
+import { comeHome, trip } from "./outpost.ts";
 import { Factory, neededFor, near } from "./factory.ts";
 import { burners } from "./opening.ts";
 import { add, clock, Died, far, Player, type Entity, type Items, type Point } from "./player.ts";
@@ -218,6 +218,7 @@ const emptyTurrets = () => [...p.standing.values()].filter((e) => e.name === "gu
 async function step(): Promise<boolean> {
   // A wait or a fight that was cut short leaves the game at another speed.
   await p.speed(SPEED);
+  await comeHome(p);
   const done = await f.researched();
   const at = research.findIndex((g) => g.wanted.some((t) => !done.has(t)));
   const group = research.at(at)!;

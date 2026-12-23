@@ -164,6 +164,17 @@ export const ironEast = smelterColumn("i", 27.5, 46.5, 70.5);
 export const ironWest = smelterColumn("i", 13.5, 46.5, 58.5);
 export const copperWest = smelterColumn("c", 1.5, 56.5, 77.5);
 export const copperEast = smelterColumn("c", 16.5, 62.5, 74.5, "stone-furnace", "west");
+/** The narrow strip east of the iron's last column: two drills that feed furnaces to their south. */
+export const ironEdge: Plan[] = [
+  ...poles([[41.5, 51.5], [41.5, 58.5]]),
+  ...[49.5, 56.5].flatMap((y): Plan[] => [
+    { name: "iron-chest", x: 40.5, y: y + 5 }, { name: "inserter", x: 40.5, y: y + 4, direction: N }, { name: "steel-furnace", x: 40, y: y + 2.5 }, { name: "electric-mining-drill", x: 40.5, y, direction: S },
+  ]),
+];
+
+/** They sweep the map round the factory for ore, the home patch of iron being too small for the whole game. */
+export const radars: Plan[] = [...poles([[-22.5, -19.5]]), ...[-19.5, -16.5].flatMap((y): Plan[] => [{ name: "radar", x: -24.5, y }, { name: "radar", x: -20.5, y }])];
+
 /** The northern rim of the iron, which no column reaches: drills in a row that feed furnaces to their north. */
 export const ironRim: Plan[] = [
   ...poles([[28.5, 38.5], [22.5, 38.5], [19.5, 38.5]]),

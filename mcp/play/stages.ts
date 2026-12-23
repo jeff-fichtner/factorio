@@ -1,6 +1,6 @@
 import {
-  beltEast, beltNorth, beltSouth, beltWest, blueLine, boiler, cellPlan, circuitLine, circuitPlan, coalBelt, coalChest, coalDrills, coalLine, copperEast, copperLine, copperAgain, copperWest, faster, ironAgain, ironRim, ironStrip, ironEast, ironWest, labPoles, labs, magazines, moreCoal, piercing,
-  powerLine, powerTurrets, rawStone, reserve, southLine, steelLine, steelPlan, stoneAgain, stoneField, turretsEast, turretsNorth, turretsSouth, turretsWest, turretsWestInner, water, westLine, yardTurrets,
+  beltEast, beltNorth, beltSouth, beltWest, blueLine, boiler, cellPlan, circuitLine, circuitPlan, coalBelt, coalChest, coalDrills, coalLine, copperEast, copperLine, copperAgain, copperWest, faster, ironAgain, ironEdge, ironRim, ironStrip, ironEast, ironWest, labPoles, labs, magazines, moreCoal, piercing,
+  powerLine, powerTurrets, radars, rawStone, reserve, southLine, steelLine, steelPlan, stoneAgain, stoneField, turretsEast, turretsNorth, turretsSouth, turretsWest, turretsWestInner, water, westLine, yardTurrets,
 } from "./layout.ts";
 import * as oil from "./oil.ts";
 import type { Items, Plan, Point } from "./player.ts";
@@ -35,6 +35,7 @@ const threes = (name: string, rows: Plan[][]): Stage[] => rows.flatMap((_, i) =>
 
 export const stages: Stage[] = [
   { name: "power", plan: [...water, ...boiler(0, "top"), ...reserve, ...powerLine, ...labPoles] },
+  { name: "radars", plan: radars, after: "production-science-pack" },
   { name: "two labs", plan: labs.slice(0, 2) },
   { name: "nests to the north", after: "gun-turret", nests: [{ x: 40, y: -160 }, { x: -80, y: -200 }, { x: 160, y: -120 }], kit: { "gun-turret": 10, "firearm-magazine": 150 } },
   { name: "power turrets", after: "electric-mining-drill", plan: powerTurrets },
@@ -81,6 +82,7 @@ export const stages: Stage[] = [
   { name: "faster copper", plan: [...faster(copperWest.plans), ...faster(copperEast.plans)] },
   ...threes("iron again", ironAgain),
   { name: "iron rim", plan: ironRim },
+  { name: "iron edge", plan: ironEdge },
   ...threes("iron strip again", [ironStrip]),
   ...threes("copper again", copperAgain),
   { name: "stone again 0", plan: stoneAgain },

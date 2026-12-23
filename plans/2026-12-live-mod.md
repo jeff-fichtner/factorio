@@ -99,6 +99,8 @@ Tested on 2.1.28 without a window, unless it says otherwise.
 Not done: tests in a window beyond that one run (starting a new game in one, dying in one, bringing the mod in
 with `reload`, changing between window and none).
 
+![The fair run after 15 minutes: steam power, a lab and an assembler](images/2026-12-fair-run.jpg)
+
 ### A window writes to Steam Cloud
 On 2026-12-23 at 01:10 the one windowed run changed Jeff's Steam Cloud, though it ran on its own data folder and was
 killed, not closed. The game rewrote `player-data.json`, created `achievements-modded.dat`, and Steam

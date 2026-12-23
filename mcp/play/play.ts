@@ -322,7 +322,8 @@ while (Date.now() < until && !finished) {
       if (++faults > 5) {
         throw error;
       }
-      await p.wait(5);
+      // A death while it waits is met by the next step.
+      await p.wait(5).catch((e: Error) => { if (!(e instanceof Died)) { throw e; } });
     } else {
       throw error;
     }

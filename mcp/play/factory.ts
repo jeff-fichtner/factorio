@@ -102,7 +102,7 @@ export class Factory {
   /** The machines between chests, read from where the inserters stand. */
   stations(): Station[] {
     const tile = new Map<string, Entity>();
-    const half: Record<string, number> = { "iron-chest": 0.5, "steel-chest": 0.5, "assembling-machine-1": 1.5, "assembling-machine-2": 1.5, "stone-furnace": 1, "steel-furnace": 1, "chemical-plant": 1.5, boiler: 1.5 };
+    const half: Record<string, number> = { "iron-chest": 0.5, "steel-chest": 0.5, "assembling-machine-1": 1.5, "assembling-machine-2": 1.5, "stone-furnace": 1, "steel-furnace": 1, "chemical-plant": 1.5, "rocket-silo": 4.5, boiler: 1.5 };
     for (const e of this.#all) {
       const h = half[e.name];
       if (h !== undefined) {
@@ -371,9 +371,10 @@ export class Factory {
         }
       }
     }
-    for (const silo of this.#all.filter((e) => e.name === "rocket-silo")) {
-      for (const [part, n] of Object.entries(recipes["rocket-part"]!.in)) {
-        want(silo, part, n * 10);
+    // The silo takes the makings of two parts at a time: its chests hold those of thirty.
+    for (const { chest, items } of stations.filter((s) => s.machine.name === "rocket-silo").flatMap((s) => s.inputs)) {
+      for (const item of items) {
+        want(chest, item, recipes["rocket-part"]!.in[item]! * 30);
       }
     }
     // Everything that burns coal and is fed by hand.

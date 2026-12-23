@@ -108,5 +108,5 @@ export const stages: Stage[] = [
   { name: "boiler 7", plan: boiler(3, "bottom") },
   { name: "rocket fuel", plan: [...oil.solidFuel, ...oil.rocketFuels] },
   { name: "concrete", plan: oil.concreteCell },
-  { name: "silo", plan: [{ name: "small-electric-pole", x: 5.5, y: 32.5 }, { name: "small-electric-pole", x: -1.5, y: 32.5 }, { name: "small-electric-pole", x: -7.5, y: 32.5 }, { name: "rocket-silo", x: 10.5, y: 32.5, recipe: "rocket-part" }] },
+  { name: "silo", plan: [{ name: "small-electric-pole", x: 5.5, y: 32.5 }, { name: "small-electric-pole", x: -1.5, y: 32.5 }, { name: "small-electric-pole", x: -7.5, y: 32.5 }, { name: "rocket-silo", x: 10.5, y: 32.5, recipe: "rocket-part" }, ...[30.5, 31.5, 34.5].flatMap((y): Plan[] => [{ name: "iron-chest", x: 4.5, y }, { name: "inserter", x: 5.5, y, direction: 12 }])] },
 ];

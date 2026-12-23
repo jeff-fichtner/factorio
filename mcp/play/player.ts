@@ -137,7 +137,8 @@ export class Player {
 
   async survey(): Promise<Entity[]> {
     const { entities } = await this.op<{ entities: Entity[] }>("survey");
-    const list = Object.values(entities);
+    // A finished rocket and its shadow are things of their own, on the very spot of the silo.
+    const list = Object.values(entities).filter((e) => !e.type.startsWith("rocket-silo-rocket"));
     this.standing = new Map(list.map((e) => [at(e), e]));
     return list;
   }
@@ -341,14 +342,16 @@ export class Player {
     for (const e of this.inTheWay(plan)) {
       if (e.name === "iron-chest" && plan.after !== undefined) {
         const { store } = this.rows.get(plan.after)!;
-        if (this.standing.get(at(store)) === undefined) {
+        if (this.standing.get(at(store)) === undefined && !this.barren.has(at(store))) {
           if ((await this.have(store.name)) === 0) {
             // The next round brings one.
             return undefined;
           }
           await this.build(store);
         }
-        await this.empty(e, store);
+        if (this.standing.get(at(store)) !== undefined) {
+          await this.empty(e, store);
+        }
       }
       await this.mineEntity(e);
     }

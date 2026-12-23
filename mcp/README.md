@@ -109,6 +109,8 @@ order of building in `play/stages.ts`.
   `PLAY_SAFE`: an existing folder that gets a copy of every save. One at a time: two would pull one character two ways.
 - On each round it fills turrets and fires, builds the first stage that is not standing whole, researches what the next stages
   need, clears nests that settle close, and launches the rocket once it is ready.
+- Once purple science is known, plates come from an outpost on the iron 620 tiles north-east (`outpost.ts`): whenever they run low at home the
+  character builds or repairs it, fills its fires, and carries a load back along a way that keeps off the nests (`way.ts`).
 - `tool.ts <tool> '<json>'` calls one tool of the server. `nests.ts` lists nests, `near.ts` enemies, `look.ts` buildings;
   `goto.ts`, `place.ts`, `remove.ts` and `burners.ts` do one thing by hand.
 

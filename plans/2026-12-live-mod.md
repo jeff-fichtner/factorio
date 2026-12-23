@@ -191,17 +191,52 @@ petroleum gas; 5,960 red, 5,785 green, 3,350 blue, 1,600 purple and 1,000 yellow
 | 16h00 | Silo researched and built (1,000 steel, 1,000 concrete, 200 processing units, 200 electric engines) | 1 silo |
 | 20h00 | 100 rocket parts, launch | |
 
-**Where it stands, 2026-12-23 06:35: the counted run is under way, at 23h37 of 48 h.** It started at 05:55 as "rocket-2" (settings `.env.own`,
-data in `out/run`, copies of saves in `C:/dev/games/factorio/out/runs/rocket-2/`). No save has been loaded. Blue science about 5h20, yellow 7h58,
-rocket fuel 8h33; an attack from the west razed the ore and boiler side between 10h and 11h and it was rebuilt by 17h; the silo's research began
-about 22h. Iron ore near the base is running out.
+### The second run: 48 hours, no rocket
+It started on 2026-12-23 at 05:55 as "rocket-2" (seed 1014, default settings, biters on, fair) and ended at 48h00 the same morning, with
+the silo's research at 29% and no silo built. The character died 99 times, 80 of them after 22h. 64 technologies were researched, among them all the silo waits
+for. The run's record in `library/records.jsonl` has its start, its one load and its end; nothing was refused.
 
-**A walk that practice knowledge steered.** At 22h49 the character was sent north-west, to (-265,-300), towards an iron patch near (-384,-448).
+Why it did not get there:
+- **The home iron ran out at about 23h.** The patch holds 361,000 ore. What was lost and built again in three razings ate what the plan had to spare.
+- **The west was open at 10h.** A nest at (-160, 70), settled during the run, broke through and took ore, boilers and circuits. The rebuild took until 17h.
+- **Nests settled at the walls** from about 26h (36,-60; 0,130; -100,-10) while the script sent kits out only from plenty, so the lines wore down.
+- **The way out came too late.** Iron was looked for from 25h and found at 32h50, 620 tiles north-east. The outpost there gave 5,600 plates in one trip, but by
+  then the base had to be raised once more, and copper, oil and power were gone.
+
+| Game time | What |
+|---|---|
+| 0h16 | Steam power; two labs 0h27 |
+| 0h42 to 1h44 | The four nest groups known to the north and east cleared |
+| 1h20 to 2h58 | Magazines on a belt round all four sides |
+| 3h25 | Steel; oil wells and refineries 4h24 to 4h33 |
+| 5h06 | Blue science built; 16 labs 5h12 |
+| 7h24 to 8h00 | Purple science, processing units, yellow science |
+| 8h33 | Rocket fuel |
+| 10h to 11h | The attack from the west: ore, coal, boilers and circuits lost; the nest cleared at 10h56 |
+| 12h47 to 17h36 | Rebuilt, the oil side last |
+| about 22h | The silo's research begins |
+| 22h49 | The scouting walk to the north-west, told below |
+| 25h02 to 32h | Four radars chart 448 tiles each way: no iron but the home patch |
+| 26h to 33h | The lines fall for lack of plates; boilers and engines lost by 33h |
+| 32h50 | Iron found on a walk round the base: 8.5 million at (478, -400) |
+| 33h08 | An outpost of 16 electric drills stands there; it gives plates from 33h52 |
+| 35h46 | The first load home: 5,600 plates |
+| 36h to 38h | Loads lost: the first in a raid on the nest west of the base, the next ones on a way home that led through a nest |
+| 40h47 | The nest west of the base cleared, 16 structures |
+| 42h to 46h37 | The outpost razed in part and repaired; no copper at home |
+| 48h00 | The end |
+
+**Loads: one**, at 32h45 (tick 7,075,999). The character stood wedged against a cliff, where no path could start. `walk_to` got `straight` for that, and
+the game was saved, stopped and started on that same save to take the mod in. Nothing was undone by it.
+
+**A walk that practice knowledge steered.** At 22h49 the character was sent north-west, to (-265, -300), towards an iron patch near (-384, -448).
 That patch was known only because a practice game had generated the wider map with `lua`, which the counted run refuses. The first run never saw
-it. The walk was broken off, nothing was mined or built there, and the patch is not used unless the run finds it by its own means
-(walking without that aim, or radar). What the walk itself charted stays in the run's save.
+it. The walk was broken off before it got there and nothing there was used. It took about two minutes of the game, and may have drawn biters home. The iron that was used was found by the run's
+own means: a walk in a circle about 560 tiles out, begun in the east. Its west and north halves passed near that patch and did not reach it. That there was iron somewhere beyond the radars' reach
+was no news to the player, though, and may have made the search start sooner than it would have.
 
-Every game is saved and stopped by 07:50 on 2026-12-23 and none runs before 12:00.
+What the next attempt would do otherwise: radars at 3h, the outpost at 8h while the base is whole, and nests at the walls cleared the hour they settle.
+Its saves, logs, records and the Steam folder's checksums are in `C:/dev/games/factorio/out/runs/rocket-2/`; `rocket-2-end-48h00.zip` is the end.
 
 Rules the scripts keep, each from a fault of the first run: every step starts by asking whether the character lives, fills turrets and fires
 before anything else, and has a limit; stages know from the game's data which technologies they wait for; nests within 210 tiles are
@@ -300,3 +335,5 @@ The throwaway reader and drive-test mods and the test client are in `out/`, not 
   the game's mods folder.
 - 2026-12-23: step 7: the first fair run stopped at 28h06 of 48, no rocket. Two reading tools added, `survey` and `terrain`; the
   opening book tells games apart by a name of their own.
+- 2026-12-23: step 7: the second fair run ended at 48h00, no rocket: the home iron ran out at 23h, and the outpost that replaced it came at 33h.
+  `play/` can go back to an outpost for plates; `walk_to` has `straight`.

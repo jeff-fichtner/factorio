@@ -11,7 +11,7 @@ let game: TestGame;
 let link: Link;
 
 before(async () => {
-  game = await startGame();
+  game = await startGame("live");
   link = new Link(game.port);
 });
 
@@ -26,7 +26,7 @@ describe("reading and changing anything", () => {
   it("answers a ping with the protocol and the tick", async () => {
     const answer = (await link.request("ping")) as { protocol: string; tick: number; version: string };
     assert.equal(answer.protocol, "LL1");
-    assert.equal(answer.version, "0.2.0");
+    assert.equal(answer.version, "0.3.0");
     assert.ok(answer.tick > 0);
   });
 
@@ -139,7 +139,13 @@ describe("the MCP server", () => {
     const { client } = await connectServer(game);
     try {
       const names = (await client.listTools()).tools.map((t) => t.name).sort();
-      assert.deepEqual(names, ["api", "book", "build", "build_status", "builds", "call", "cancel", "craft", "data_stage", "events", "fit_build", "get", "lua", "mine", "ping", "place_build", "release", "save_build", "screenshot", "set", "task", "unwatch", "walk_to", "watch"]);
+      assert.deepEqual(names, [
+        "api", "blueprint", "book", "build", "build_ghosts", "build_inserter", "build_status", "builds", "call", "cancel", "configure", "copy_save", "craft",
+        "data_stage", "drive", "edit_save", "equip", "events", "fight", "find", "fit_build", "game_status", "gather", "get", "inspect", "launch_rocket",
+        "lay", "load_game", "lua", "mine", "new_game", "pick_up", "ping", "place_build", "put", "read_save", "release", "reload", "repair", "research",
+        "restart_game", "rotate", "run", "save_build", "save_game", "saves", "screenshot", "set", "speed", "start_game", "state", "stop_game", "take",
+        "task", "unwatch", "use_item", "wait", "walk_to", "watch",
+      ]);
       const ping = (await client.callTool({ name: "ping", arguments: {} })) as { content: { text: string }[] };
       assert.match(ping.content[0]!.text, /"protocol": "LL1"/);
       const doc = (await client.callTool({ name: "api", arguments: { query: "LuaPlayer.begin_crafting" } })) as { content: { text: string }[] };

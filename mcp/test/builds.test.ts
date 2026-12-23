@@ -12,7 +12,7 @@ let client: Client;
 let library: string;
 
 before(async () => {
-  game = await startGame();
+  game = await startGame("builds");
   ({ client, library } = await connectServer(game));
 });
 

@@ -1,13 +1,13 @@
 {
   "name": "factorio-live-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "MCP server that reads and changes a running Factorio game through the Live Link mod.",
   "scripts": {
     "start": "node src/server.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --test-concurrency=1 test/*.test.ts",
+    "test": "node --test --test-concurrency=4 test/*.test.ts",
     "check": "npm run typecheck && npm test"
   },
   "dependencies": {

@@ -374,6 +374,10 @@ return function(link)
   OPS.equip = function(request)
     local body = link.actor(request)
     if request.gun ~= nil then
+      local guns = body.get_inventory(defines.inventory.character_guns)
+      if request.gun > #guns or not guns[request.gun].valid_for_read then
+        error("no gun in slot " .. request.gun)
+      end
       body.selected_gun_index = request.gun
     end
     if request.item ~= nil then

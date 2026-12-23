@@ -14,8 +14,17 @@ export interface Plan { name: string; x: number; y: number; direction?: number; 
 interface Task { status: string; detail?: unknown }
 
 function settings(): Record<string, string> {
-  const lines = readFileSync(join(import.meta.dirname, "..", ".env.own"), "utf8").split(/\r?\n/);
+  const lines = readFileSync(join(import.meta.dirname, "..", settingsFile()), "utf8").split(/\r?\n/);
   return Object.fromEntries(lines.filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+}
+
+/** The settings file of the game a script plays, so that a practice game and a counted one are never mixed up. */
+export function settingsFile(): string {
+  const file = process.env.PLAY_SETTINGS;
+  if (file === undefined || file === "") {
+    throw new Error("PLAY_SETTINGS is not set: the settings file in mcp/ of the game to play, e.g. .env.own");
+  }
+  return file;
 }
 
 export class Died extends Error {}
@@ -26,6 +35,8 @@ export const far = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 export class Player {
   readonly link: Link;
   readonly game: OwnGame;
+  /** The data folder of the game played. */
+  readonly data: string;
   position: Point = { x: 0, y: 0 };
   /** What stands, by place, as of the last survey and what was built since. */
   standing = new Map<string, Entity>();
@@ -35,29 +46,26 @@ export class Player {
     const need = (name: string): string => {
       const value = env[name];
       if (value === undefined || value === "") {
-        throw new Error(`${name} is not set in .env.own`);
+        throw new Error(`${name} is not set in ${settingsFile()}`);
       }
       return value;
     };
     const port = Number(need("FACTORIO_LIVE_PORT"));
     this.link = new Link(port);
-    this.game = new OwnGame({ install: need("FACTORIO_INSTALL"), data: need("FACTORIO_OWN_DATA"), port, window: false }, this.link);
+    this.data = need("FACTORIO_OWN_DATA");
+    this.game = new OwnGame({ install: need("FACTORIO_INSTALL"), data: this.data, port, window: false }, this.link);
   }
 
   async op<T = Record<string, unknown>>(name: string, params: Record<string, unknown> = {}, timeout = 30_000): Promise<T> {
-    for (;;) {
-      try {
-        return (await this.link.request(name, params, timeout)) as T;
-      } catch (error) {
-        const message = (error as Error).message;
-        if (message.includes("the character is dead")) {
-          throw new Died("the character died");
-        }
-        throw error;
+    try {
+      return (await this.link.request(name, params, timeout)) as T;
+    } catch (error) {
+      if ((error as Error).message.includes("the character is dead")) {
+        throw new Died("the character died");
       }
+      throw error;
     }
   }
-
 
   /** Throws when the character died since the script began, or the script has used up the game time it was given. */
   async check(): Promise<{ tick: number; health: number; inventory: Items; nearest_enemy?: { name: string; position: Point; distance: number } }> {
@@ -76,18 +84,36 @@ export class Player {
 
   /** minutes is the game time the script may take before it is stopped. */
   async begin(speed = 40, minutes = 30): Promise<void> {
-    // A character that is dead comes back ten seconds later.
-    await this.op("speed", { speed: 60, idle_after: 1, idle_speed: 0.01 });
-    let state: { tick: number; deaths: number } | undefined;
-    while (state === undefined) {
-      state = await this.op<{ tick: number; deaths: number }>("state").catch((error: Error) => { if (error instanceof Died) { return undefined; } throw error; });
-      await sleep(state === undefined ? 100 : 0);
-    }
+    const state = await this.alive();
     this.#deaths = state.deaths;
     this.#until = state.tick + minutes * 3600;
-    await this.op("speed", { speed, idle_after: 1, idle_speed: 0.01 });
+    this.usualSpeed = speed;
+    await this.speed(speed);
     this.position = (await this.op<{ position: Point }>("actor")).position;
     await this.survey();
+  }
+
+  /** The speed a script plays at between its fights and waits. */
+  usualSpeed = 40;
+
+  async speed(speed: number): Promise<void> {
+    await this.op("speed", { speed, idle_after: 1, idle_speed: 0.01 });
+  }
+
+  /** A character that is dead comes back ten seconds later: waits for that, and fails when it does not come. */
+  async alive(): Promise<{ tick: number; deaths: number }> {
+    await this.speed(60);
+    for (let tries = 0; tries < 100; tries++) {
+      try {
+        return await this.op<{ tick: number; deaths: number }>("state");
+      } catch (error) {
+        if (!(error instanceof Died)) {
+          throw error;
+        }
+        await sleep(100);
+      }
+    }
+    throw new Error("the character has not come back from the dead");
   }
 
   end(): void {
@@ -238,10 +264,18 @@ export class Player {
       }
       const per = YIELD[name] ?? 1;
       const { started } = await this.op<{ started: number }>("craft", { recipe: name, count: Math.ceil(short / per) });
-      await this.wait(7200, { crafted: true });
+      await this.wait(1800, { crafted: true });
       if (started < Math.ceil(short / per)) {
         throw new Error(`crafted ${started * per} of ${short} ${name}: not enough to make more`);
       }
+    }
+  }
+
+  /** Starts crafting these by hand and does not wait for them, as long as nothing else is being crafted. */
+  async craftOnTheWay(item: string, count: number): Promise<void> {
+    const { crafting } = await this.op<{ crafting: object }>("state");
+    if (Object.keys(crafting).length === 0) {
+      await this.op("craft", { recipe: item, count: Math.ceil(count / (YIELD[item] ?? 1)) });
     }
   }
 

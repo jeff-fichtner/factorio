@@ -6,9 +6,14 @@ import { add, clock, far, Player, type Entity, type Items, type Plan } from "./p
 
 interface Recipe { time: number; in: Items; out: Items; fluids?: string[] }
 interface Tech { pre: string[]; count?: number; time?: number; packs?: Items; trigger?: unknown }
-const DATA = JSON.parse(readFileSync(join(import.meta.dirname, "prototypes.json"), "utf8")) as { recipes: Record<string, Recipe>; technologies: Record<string, Tech>; stack: Items };
+const DATA = JSON.parse(readFileSync(join(import.meta.dirname, "prototypes.json"), "utf8")) as { recipes: Record<string, Recipe>; technologies: Record<string, Tech>; stack: Items; unlocks: Record<string, string> };
 export const recipes = DATA.recipes;
 export const technologies = DATA.technologies;
+/** The technologies a layout waits for: those that bring what is built and what is made in it. */
+export function neededFor(plan: Plan[]): Set<string> {
+  const names = plan.flatMap((e) => [e.name, ...(e.recipe === undefined ? [] : [recipeFor(e.recipe)])]);
+  return new Set(names.map((n) => DATA.unlocks[n]).filter((t) => t !== undefined));
+}
 export const stackOf = (item: string) => DATA.stack[item] ?? 50;
 
 /** Parts taken from the machines that make them, where there are any, before they are made by hand. */
@@ -38,6 +43,20 @@ export function path(wanted: string[], done: Set<string>): string[] {
   };
   wanted.forEach(visit);
   return order;
+}
+
+/** Those of a path that labs can be set to now: the ones a trigger brings, and what waits on such a one, are left out. */
+export function researchable(left: string[], done: Set<string>): string[] {
+  const open = new Set(done);
+  const out: string[] = [];
+  for (const name of left) {
+    const tech = technologies[name]!;
+    if (tech.count !== undefined && tech.pre.every((pre) => open.has(pre))) {
+      open.add(name);
+      out.push(name);
+    }
+  }
+  return out;
 }
 
 export class Factory {
@@ -215,7 +234,7 @@ export class Factory {
     if (state.research.current === undefined) {
       const { queue } = await this.p.op<{ queue: unknown }>("research", { action: "list" });
       if (Object.keys(queue as object).length === 0) {
-        for (const name of left.filter((t) => technologies[t]!.count !== undefined).slice(0, 6)) {
+        for (const name of researchable(left, done).slice(0, 6)) {
           try {
             await this.p.op("research", { action: "add", technology: name });
           } catch (error) {
@@ -262,7 +281,7 @@ export class Factory {
 
     // Machines, those nearest the goal first, so that what they use sets how much the ones before them make.
     for (const s of stations.filter((s) => s.recipe === "steam")) {
-      want(s.inputs[0]!.chest, "coal", 500);
+      want(s.inputs[0]!.chest, "coal", (stock.coal ?? 0) > 2500 ? 500 : 80);
     }
     const using: Items = {};
     const order = [...new Set(stations.map((s) => s.recipe))].sort((a, b) => depth(b) - depth(a));
@@ -319,6 +338,7 @@ export class Factory {
     for (const e of this.#all.filter((e) => e.name === "gun-turret")) {
       want(e, "firearm-magazine", 10);
     }
+    await this.#dig(needs, stations, held);
     const { short, delivered } = await this.haul(needs, stations, held);
     await p.settle();
     return { short, delivered };
@@ -348,6 +368,18 @@ export class Factory {
       await this.p.put(e, { coal: 30 });
       held.coal! -= 30;
     }
+  }
+
+  /** Digs coal by hand when what lies about does not fill the fires: nothing else brings the first of it to the drills that dig more. */
+  async #dig(needs: { items: Items }[], stations: Station[], held: Items): Promise<void> {
+    const wanted = needs.reduce((n, e) => n + (e.items.coal ?? 0), 0);
+    const there = this.#stored("coal", stations) + (held.coal ?? 0);
+    if (wanted < 40 || there >= wanted * 0.6) {
+      return;
+    }
+    await this.p.go({ x: -20, y: 52 }, 4);
+    await this.p.gather("coal", Math.min(200, Math.ceil(wanted - there)), 14);
+    held.coal = await this.p.have("coal");
   }
 
   #stored(item: string, stations: Station[]): number {
@@ -524,6 +556,11 @@ export class Factory {
         part = part.slice(0, Math.ceil(part.length / 2));
       }
       await this.p.ensure(part);
+      const left = this.p.missing(layout);
+      if (left.length >= todo.length) {
+        // The makings were there and still nothing came of them: not researched, say, or something in the way.
+        return { [left[0]!.name]: left.length };
+      }
     }
   }
 

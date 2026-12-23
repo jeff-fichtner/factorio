@@ -34,7 +34,7 @@ const character = handle.optional().describe("A character entity to act with in 
 
 const context: ToolContext = {
   server, link, handle, position, player, character,
-  recordRun: (event, { name, fair, seed, tick }) => library.record({ kind: "run", event, at: new Date().toISOString(), seed, tick, name, fair }),
+  recordRun: (event, { game, name, fair, seed, tick }) => library.record({ kind: "run", event, at: new Date().toISOString(), game, seed, tick, name, fair }),
 };
 
 const OBJECTS = 'Game objects in answers come as { "$object": class, "$handle": n, ...summary }; pass { "$handle": n } to use one again. Handles last until the game is loaded again.';
@@ -239,10 +239,10 @@ server.registerTool("place_build", {
   if (!fit.found) {
     throw new Error(`${args.build} does not fit: ${JSON.stringify(fit.problems ?? fit.nearest ?? { tried: fit.tried })}`);
   }
-  const situation = (await link.request("situation", { player: args.player })) as { seed: number; surface: string; tick: number };
+  const situation = (await link.request("situation", { player: args.player, new_game_name: Library.newId() })) as { game: string; seed: number; surface: string; tick: number };
   const id = Library.newId();
   const record = (entities: { name: string; position: Point }[], stopped?: string) => library.record({
-    kind: "build", id, at: new Date().toISOString(), seed: situation.seed, surface: situation.surface, tick: situation.tick,
+    kind: "build", id, at: new Date().toISOString(), game: situation.game, seed: situation.seed, surface: situation.surface, tick: situation.tick,
     build: args.build, params, mode: args.mode, anchor: fit.anchor!, rotation: fit.rotation!, entities, situation,
     ...(args.opening !== undefined ? { opening: args.opening, step: args.step } : {}),
     ...(stopped !== undefined ? { stopped } : {}),
@@ -304,25 +304,25 @@ server.registerTool("book", {
     return text({ openings: ranked, builds: outcomes(records) });
   }
   const research = ranked.flatMap((o) => o.steps.flatMap((s) => (s.research ? [s.research] : [])));
-  const situation = (await link.request("situation", { player, technologies: [...new Set(research)] })) as { seed: number; tick: number; technologies: Record<string, boolean> };
+  const situation = (await link.request("situation", { player, technologies: [...new Set(research)], new_game_name: Library.newId() })) as { game: string; seed: number; tick: number; technologies: Record<string, boolean> };
   let chosen = opening === undefined ? undefined : ranked.find((o) => o.name === opening);
   if (opening !== undefined && chosen === undefined) {
     throw new Error(`no opening named ${opening}`);
   }
   chosen ??= ranked.find((o) => {
-    const done = stepsDone(records, o.name, situation.seed).size;
+    const done = stepsDone(records, o.name, situation.game).size;
     return done > 0 && done < o.steps.length;
   }) ?? ranked[0];
   if (chosen === undefined) {
     throw new Error("the book has no openings");
   }
-  const done = stepsDone(records, chosen.name, situation.seed);
+  const done = stepsDone(records, chosen.name, situation.game);
   for (const [i, step] of chosen.steps.entries()) {
     if (done.has(i)) {
       continue;
     }
     if (step.research !== undefined && situation.technologies[step.research]) {
-      library.record({ kind: "step", at: new Date().toISOString(), seed: situation.seed, tick: situation.tick, opening: chosen.name, step: i, research: step.research });
+      library.record({ kind: "step", at: new Date().toISOString(), game: situation.game, seed: situation.seed, tick: situation.tick, opening: chosen.name, step: i, research: step.research });
       continue;
     }
     return text({ opening: chosen.name, goal: chosen.goal, step: i, of: chosen.steps.length, next: step });

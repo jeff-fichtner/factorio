@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { cost, type LayoutEntity, type Point } from "./library.ts";
+import { cost, Library, type LayoutEntity, type Point } from "./library.ts";
 import { text, type RunState, type ToolContext } from "./tool-context.ts";
 
 /** What a player does with their hands, as tools: each acts through the character, in reach, from its inventory. */
@@ -380,7 +380,7 @@ export function registerPlayerTools(context: ToolContext): void {
     if (action === "start" && (name === undefined || fair === undefined)) {
       throw new Error("start needs name and fair");
     }
-    const state = (await link.request("run", { action, name, fair })) as RunState;
+    const state = (await link.request("run", { action, name, fair, new_game_name: Library.newId() })) as RunState;
     if (action !== "status") {
       context.recordRun(action === "start" ? "started" : "ended", state);
     }

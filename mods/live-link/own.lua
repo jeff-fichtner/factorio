@@ -285,13 +285,22 @@ return function(link)
     return game.surfaces[1].map_gen_settings.seed
   end
 
-  local function run_state()
+  -- The game's own name, kept in its saves: two games on one map are told apart by it. It comes from outside,
+  -- because the game's own random numbers are the same each time the same map is played.
+  link.game_name = function(request)
+    if storage.game_name == nil then
+      storage.game_name = request.new_game_name
+    end
+    return storage.game_name
+  end
+
+  local function run_state(request)
     local run = storage.run
     if run == nil then
-      return { on = false, seed = seed(), tick = game.tick, ended = storage.runs or {}, beyond_a_player = storage.beyond or {} }
+      return { on = false, game = link.game_name(request), seed = seed(), tick = game.tick, ended = storage.runs or {}, beyond_a_player = storage.beyond or {} }
     end
     return {
-      on = true, name = run.name, fair = run.fair, seed = seed(), started_tick = run.started_tick, tick = game.tick,
+      on = true, game = link.game_name(request), name = run.name, fair = run.fair, seed = seed(), started_tick = run.started_tick, tick = game.tick,
       deaths = (storage.deaths or 0) - run.deaths_before, refused = run.refused, before = run.before,
       changed = run.changed, prototypes = run.prototypes, console_command_used = game.console_command_used,
       rockets_launched = game.forces.player.rockets_launched, ended = storage.runs or {},
@@ -314,7 +323,7 @@ return function(link)
       if storage.run == nil then
         error("no run is on")
       end
-      local ended = run_state()
+      local ended = run_state(request)
       ended.on, ended.ended = nil, nil
       ended.ended_tick = game.tick
       storage.run = nil
@@ -322,7 +331,7 @@ return function(link)
       table.insert(storage.runs, ended)
       return ended
     end
-    return run_state()
+    return run_state(request)
   end
 
   link.fair = fair

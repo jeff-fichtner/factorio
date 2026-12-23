@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { OwnGame, Unsaved } from "./own-game.ts";
+import { Library } from "./library.ts";
 import { text, type RunState, type ToolContext } from "./tool-context.ts";
 
 /** The AI's own game as tools: started, stopped, saved, loaded and edited in its own data folder. */
@@ -26,7 +27,7 @@ export function registerOwnGameTools(context: ToolContext, game: OwnGame | undef
   const loaded = async (answer: Record<string, unknown>) => {
     const ping = answer.game as { fair_run?: string };
     if (ping.fair_run !== undefined) {
-      context.recordRun("loaded", (await context.link.request("run", { action: "status" })) as RunState);
+      context.recordRun("loaded", (await context.link.request("run", { action: "status", new_game_name: Library.newId() })) as RunState);
     }
     return text(answer);
   };

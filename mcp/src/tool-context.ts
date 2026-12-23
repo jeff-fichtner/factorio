@@ -4,7 +4,7 @@ import type { Link } from "./link.ts";
 
 /** What the files of tools share. */
 /** What the game's run operation answers, as far as the records keep it. */
-export interface RunState { name: string; fair: boolean; seed: number; tick: number }
+export interface RunState { game: string; name: string; fair: boolean; seed: number; tick: number }
 
 export interface ToolContext {
   server: McpServer;

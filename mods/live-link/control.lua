@@ -851,7 +851,7 @@ OPS.situation = function(request)
     asked[name] = tech.researched
   end
   return {
-    seed = surface.map_gen_settings.seed, surface = surface.name, tick = game.tick,
+    game = link.game_name(request), seed = surface.map_gen_settings.seed, surface = surface.name, tick = game.tick,
     researched = researched, research = force.current_research and force.current_research.name or nil,
     evolution = game.forces.enemy.get_evolution_factor(surface), position = player.position, technologies = asked,
     run = storage.run and { name = storage.run.name, fair = storage.run.fair } or nil,

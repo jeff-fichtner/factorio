@@ -97,7 +97,7 @@ tools in place. The mod's own files come in with `restart_game`.
   `site` names the point (`entity` + `at`) that must be on a `resource` or a tile of a `tile_layer`.
 - `openings.json`: the opening book, each opening a list of steps (a build with its parameters, or a
   research).
-- `records.jsonl`: written by play. A line per build placed (the map's seed, the tick, what was placed and
+- `records.jsonl`: written by play. A line per build placed (the game's own name, the map's seed, the tick, what was placed and
   where, and the opening step it was), per outcome judged, and per research step seen done.
 
 ## Checks

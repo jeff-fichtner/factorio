@@ -128,9 +128,9 @@ const wait = z.number().int().min(0).max(600).optional().describe("Seconds to wa
 
 server.registerTool("walk_to", {
   description: "Walks the player's character to a position along a path the game's pathfinder finds, as the player would.",
-  inputSchema: { player, character, position, radius: z.number().positive().optional().describe("How close counts as arrived (default 1)"), wait },
-}, async ({ player, character, position, radius, wait }) => {
-  const { task } = (await link.request("walk_to", { player, character, position, radius })) as { task: number };
+  inputSchema: { player, character, position, radius: z.number().positive().optional().describe("How close counts as arrived (default 1)"), straight: z.boolean().optional().describe("Straight at the position without the pathfinder, as with the arrow keys: gets a character off a spot from which no path is found, such as against a cliff. It ends at the position itself, or stuck at what blocks the way"), wait },
+}, async ({ player, character, position, radius, straight, wait }) => {
+  const { task } = (await link.request("walk_to", { player, character, position, radius, straight })) as { task: number };
   return text(wait === 0 ? { task } : await waitFor(context, task, (wait ?? 60) * 1000));
 });
 

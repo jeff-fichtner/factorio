@@ -550,7 +550,12 @@ OPS.walk_to = function(request)
   end
   local task = new_task("walk", character)
   task.goal = position_of(request.position)
-  link.ask_path(task, character, task.goal, request.radius or 1)
+  if request.straight then
+    -- As with the arrow keys: for a body that stands where the pathfinder finds no way to start, such as against a cliff.
+    task.route, task.next, task.stuck = { task.goal }, 1, 0
+  else
+    link.ask_path(task, character, task.goal, request.radius or 1)
+  end
   return { task = task.id }
 end
 

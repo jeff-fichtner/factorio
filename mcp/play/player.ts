@@ -178,7 +178,7 @@ export class Player {
       }
       const angle = Math.random() * 2 * Math.PI;
       const aside = { x: this.position.x + 5 * Math.cos(angle), y: this.position.y + 5 * Math.sin(angle) };
-      const step = await this.op<{ task: number }>("walk_to", { position: aside, radius: 2 });
+      const step = await this.op<{ task: number }>("walk_to", { position: aside, straight: true });
       await this.task(step.task, 30);
     }
     if (mayTakeDown && (await this.escape(to, within))) {

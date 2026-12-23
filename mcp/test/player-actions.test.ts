@@ -229,6 +229,16 @@ describe("the body", () => {
     assert.deepEqual(state, { status: "failed", reason: "stuck" });
   });
 
+  it("walks straight at a point without the pathfinder, and ends stuck at what blocks the way", async () => {
+    await go(-60, 40);
+    assert.equal((await call("walk_to", { position: { x: -56, y: 40 }, straight: true })).status, "done");
+    await lua('for y = 36, 44 do game.surfaces.nauvis.create_entity{name="stone-wall", position={-52.5, y}, force="player"} end');
+    const { status, detail } = await call("walk_to", { position: { x: -48, y: 40 }, straight: true });
+    assert.equal(status, "failed");
+    assert.equal(detail.reason, "stuck");
+    assert.ok(detail.position.x < -52, JSON.stringify(detail));
+  });
+
   it("ends mining when the inventory has no room for what it gives", async () => {
     await go(-60, 30);
     await give({ "stone-wall": 1 });

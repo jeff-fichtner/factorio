@@ -145,7 +145,7 @@ return function(link)
     storage.own = character
     if left ~= nil then
       move_belongings(left, character)
-      return { character = describe(character, 1), how = "what the offline player " .. left.name .. " had, moved to it" }
+      return { character = describe(character, 1), how = "what the offline player had, moved to it" }
     end
     storage.own_began = true
     return { character = describe(character, 1), how = begin_freeplay(character) }

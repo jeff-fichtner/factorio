@@ -10,6 +10,7 @@ dist/
 
 # Secrets
 .env
+.env.own
 
 # Copies of saves, data dumps, downloaded tools and run logs
 out/

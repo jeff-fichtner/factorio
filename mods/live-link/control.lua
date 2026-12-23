@@ -305,6 +305,7 @@ link.ask_path = function(task, body, goal, radius)
     pathfind_flags = { cache = false },
   }
   task.next = 1
+  task.asked = { body = body, goal = goal, radius = radius }
   storage.path_requests[request] = task.id
 end
 
@@ -351,19 +352,24 @@ STEP.walk = function(task, body)
   end
 end
 
+-- A character that mined something away selects nothing more until it is told to stop mining, so every end says so.
+local function finish_mining(task, player, status, detail)
+  player.mining_state = { mining = false }
+  finish(task, status, detail)
+end
+
 STEP.mine = function(task, player)
   local entity = task.entity
   if not entity.valid then
-    finish(task, "done", { gained = player.get_item_count(task.product) - task.before })
+    finish_mining(task, player, "done", { gained = player.get_item_count(task.product) - task.before })
     return
   end
   if task.count ~= nil and task.product ~= nil and player.get_item_count(task.product) - task.before >= task.count then
-    player.mining_state = { mining = false }
-    finish(task, "done", { gained = player.get_item_count(task.product) - task.before })
+    finish_mining(task, player, "done", { gained = player.get_item_count(task.product) - task.before })
     return
   end
   if not player.can_reach_entity(entity) then
-    finish(task, "failed", { reason = "out of reach", position = entity.position })
+    finish_mining(task, player, "failed", { reason = "out of reach", position = entity.position })
     return
   end
   -- Mining takes what is on top at the spot: a building standing on the ore would be mined instead.
@@ -371,8 +377,7 @@ STEP.mine = function(task, player)
   if entity.type == "resource" then
     for _, above in pairs(entity.surface.find_entities_filtered{ position = entity.position }) do
       if above ~= entity and above.type ~= "resource" and above.type ~= "character" and above.minable then
-        player.mining_state = { mining = false }
-        finish(task, "failed", { reason = "something else is on top of it", on_top = above.name })
+        finish_mining(task, player, "failed", { reason = "something else is on top of it", on_top = above.name })
         return
       end
     end
@@ -543,6 +548,7 @@ OPS.mine = function(request)
   if entity == nil or not entity.valid then
     error("nothing to mine there")
   end
+  player.mining_state = { mining = false }
   local task = new_task("mine", player)
   task.entity = entity
   task.count = request.count
@@ -557,7 +563,11 @@ OPS.craft = function(request)
   if prototypes.recipe[request.recipe] == nil then
     error("no recipe named " .. tostring(request.recipe))
   end
-  return { started = body.begin_crafting{ recipe = request.recipe, count = request.count or 1 } }
+  link.count_crafts()
+  local started = body.begin_crafting{ recipe = request.recipe, count = request.count or 1 }
+  storage.crafting = nil
+  link.count_crafts()
+  return { started = started }
 end
 
 -- The item that places an entity, as a player's cursor would hold it.
@@ -900,6 +910,10 @@ OPS.sources = function(request)
   if nearest == nil then
     return { sources = {} }
   end
+  -- Reach is measured to the edge, so a rock is worked from further off than a tile of ore.
+  local box = nearest.entity.prototype.collision_box
+  local half = math.min(box.right_bottom.x - box.left_top.x, box.right_bottom.y - box.left_top.y) / 2
+  nearest.within = actor.prototype.reach_resource_distance + half - 0.2
   nearest["$handle"], nearest.entity = remember(nearest.entity), nil
   return { sources = { nearest } }
 end
@@ -1114,7 +1128,12 @@ script.on_event(defines.events.on_script_path_request_finished, function(event)
     return
   end
   if event.path == nil then
-    finish(task, "failed", event.try_again_later and "the pathfinder was busy" or "no path")
+    -- A busy pathfinder is asked again; the task's own time limit ends that.
+    if event.try_again_later and task.asked.body.valid then
+      link.ask_path(task, task.asked.body, task.asked.goal, task.asked.radius)
+    else
+      finish(task, "failed", "no path")
+    end
     return
   end
   task.route = {}

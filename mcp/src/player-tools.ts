@@ -37,7 +37,7 @@ async function goNear(context: ToolContext, who: Actor, position: Point, within:
   if (Math.hypot(here.x - position.x, here.y - position.y) <= within) {
     return undefined;
   }
-  const { task } = (await context.link.request("walk_to", { ...who, position, radius: Math.max(1, within - 2) })) as { task: number };
+  const { task } = (await context.link.request("walk_to", { ...who, position, radius: within - 0.3 })) as { task: number };
   const state = await waitFor(context, task, Math.max(0, until - Date.now()));
   if (state.status === "running") {
     await context.link.request("cancel", { task });
@@ -125,13 +125,13 @@ export function registerPlayerTools(context: ToolContext): void {
     const problems: string[] = [];
     let gained = 0;
     while (gained < count && Date.now() < until) {
-      const { sources } = (await link.request("sources", { ...who, item, radius: radius ?? 100, skip }, 30_000)) as { sources: { $handle: number; key: string; name: string; position: Point; resource: boolean }[] };
+      const { sources } = (await link.request("sources", { ...who, item, radius: radius ?? 100, skip }, 30_000)) as { sources: { $handle: number; key: string; name: string; position: Point; resource: boolean; within: number }[] };
       const source = Object.values(sources)[0];
       if (source === undefined) {
         problems.push(`nothing${skip.length > 0 ? " else" : ""} that gives ${item} within ${radius ?? 100} tiles`);
         break;
       }
-      const walk = await goNear(context, who, source.position, 2.2, until);
+      const walk = await goNear(context, who, source.position, source.within, until);
       if (walk !== undefined && walk.status !== "done") {
         skip.push(source.key);
         problems.push(`no way to ${source.name} at ${source.position.x},${source.position.y}`);

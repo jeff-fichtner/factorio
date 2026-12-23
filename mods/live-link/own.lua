@@ -481,6 +481,48 @@ return function(link)
     return force.is_chunk_charted(surface, chunk) or force.is_chunk_requested_for_charting(surface, chunk)
   end
 
+  -- Crafting by hand ------------------------------------------------------------------------
+
+  local function queued(character)
+    local totals = {}
+    if character.crafting_queue_size > 0 then
+      for _, item in pairs(character.crafting_queue) do
+        totals[item.recipe] = (totals[item.recipe] or 0) + item.count
+      end
+    end
+    return totals
+  end
+
+  -- The game counts what a player crafts by hand as produced, and technologies such as red science wait for
+  -- that count. For a character without a player it counts nothing, so what left the queue is counted here.
+  link.count_crafts = function()
+    local character = own()
+    if character == nil or character.player ~= nil then
+      storage.crafting = nil
+      return
+    end
+    if storage.crafting == nil or storage.crafting.unit_number ~= character.unit_number then
+      storage.crafting = { unit_number = character.unit_number, totals = queued(character) }
+      return
+    end
+    if character.crafting_queue_size == 0 and next(storage.crafting.totals) == nil then
+      return
+    end
+    local now = queued(character)
+    local produced = character.force.get_item_production_statistics(character.surface)
+    for recipe, count in pairs(storage.crafting.totals) do
+      local made = count - (now[recipe] or 0)
+      if made > 0 then
+        for _, product in pairs(prototypes.recipe[recipe].products) do
+          if product.type == "item" then
+            produced.on_flow(product.name, made * (product.amount or (product.amount_min + product.amount_max) / 2))
+          end
+        end
+      end
+    end
+    storage.crafting.totals = now
+  end
+
   -- Each tick --------------------------------------------------------------------------------
 
   -- Not in storage: true from a load until its first tick, when the map may be changed again.
@@ -501,6 +543,7 @@ return function(link)
       attach_connected()
     end
     hold_when_idle()
+    link.count_crafts()
     if game.tick % 60 == 0 then
       look_around()
     end

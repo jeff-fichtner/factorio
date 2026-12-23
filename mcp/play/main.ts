@@ -45,17 +45,27 @@ async function step(): Promise<void> {
   // Nothing is built while a turret stands without ammunition, or none is at hand for the next.
   const empty = short["firearm-magazine"] ?? 0;
   if ((await p.have("firearm-magazine")) < 60 || empty > 0) {
-    const mags = { "firearm-magazine": 100 + empty };
-    lacking = await f.fetch(f.bill(mags, await p.inventory(), new Set()));
-    if (Object.keys(lacking).length === 0) {
-      await p.craft(mags);
-      return;
+    // As many as the iron at hand gives, a few being worth more than none.
+    const held = await p.have("firearm-magazine");
+    for (const more of [140, 60, 25, 10]) {
+      const mags = { "firearm-magazine": held + more };
+      // Those loaded in the gun count as held but are not in the bag: only the new ones are billed.
+      lacking = await f.fetch(f.bill({ "firearm-magazine": more }, { ...(await p.inventory()), "firearm-magazine": 0 }, new Set()));
+      if (Object.keys(lacking).length === 0) {
+        await p.craft(mags);
+        return;
+      }
     }
   } else if (Object.keys(byHand).length > 0 && Object.keys(await f.fetch(f.bill(byHand, await p.inventory(), new Set()))).length === 0) {
     await p.craft(byHand);
     return;
   } else if (stage !== undefined) {
+    // What is brought for a stage that lacks something is not handed to the machines on the next tour.
+    f.keep = {};
     lacking = await f.buildSome(stage.plan);
+    if (Object.keys(lacking).length > 0) {
+      f.keep = { "iron-plate": 200, "copper-plate": 100 };
+    }
     if (Object.keys(lacking).length === 0) {
       console.log(`${clock(f.tick)} built ${stage.name}`);
       return;
@@ -71,8 +81,8 @@ async function step(): Promise<void> {
   if (now !== stuckOn) {
     stuckOn = now;
     stuckSince = f.tick;
-  } else if (f.tick - stuckSince > 5 * 3600 && Object.keys(lacking).length > 0) {
-    throw new Error(`nothing has changed for five minutes of the game: ${now}, short ${JSON.stringify(short)}`);
+  } else if (f.tick - stuckSince > 15 * 3600 && Object.keys(lacking).length > 0) {
+    throw new Error(`nothing has changed for fifteen minutes of the game: ${now}, short ${JSON.stringify(short)}`);
   }
   const line = `${stage?.name ?? "all built"} lacking ${JSON.stringify(lacking)}`;
   if (line !== told && f.tick - lastLine > 7200 || f.tick - lastLine > 36000) {

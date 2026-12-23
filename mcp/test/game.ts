@@ -101,6 +101,8 @@ function freshLibrary(data: string): string {
   const library = join(data, "library");
   rmSync(library, { recursive: true, force: true });
   cpSync(resolve(import.meta.dirname, "..", "..", "library"), library, { recursive: true });
+  // The records are those of games played: a test's game starts with none.
+  rmSync(join(library, "records.jsonl"), { force: true });
   return library;
 }
 
@@ -124,7 +126,7 @@ export async function connectOwnGame(name: string): Promise<{ client: Client; da
   return { client, data, port };
 }
 
-/** The MCP server, as Claude Code runs it, connected to a test game, with a fresh copy of the repo's library. */
+/** The MCP server, as Claude Code runs it, connected to a test game, with a fresh copy of the repo's library, without its records. */
 export async function connectServer(game: TestGame): Promise<{ client: Client; library: string }> {
   const library = freshLibrary(game.data);
   const client = new Client({ name: "test", version: "0" });

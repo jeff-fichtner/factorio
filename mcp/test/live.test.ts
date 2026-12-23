@@ -85,6 +85,12 @@ describe("acting as the player", () => {
     assert.equal(await lua('game.players[1].get_item_count("small-electric-pole")'), before - 1);
   });
 
+  it("says that what it was to walk to is gone", async () => {
+    const chest = (await lua('local p = game.players[1].position return game.surfaces.nauvis.create_entity{name="iron-chest", position={p.x + 6, p.y + 6}, force="player"}')) as Obj;
+    await lua(`h(${chest.$handle}).destroy()`);
+    await assert.rejects(link.request("walk_to", { character, position: { $handle: chest.$handle } }), (e: Error) => e instanceof GameError && /the entity is gone/.test(e.message));
+  });
+
   it("places a ghost at no cost", async () => {
     const at = (await lua("game.players[1].position")) as { x: number; y: number };
     const answer = (await link.request("build", { item: "stone-furnace", position: { x: at.x - 4, y: at.y - 4 }, ghost: true })) as { ghost: Obj };

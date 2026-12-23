@@ -510,7 +510,7 @@ export class Factory {
         for (const [raw, n] of Object.entries(lacking)) {
           if (raw === "wood") {
             await this.p.go({ x: 0, y: 125 }, 6);
-            await this.p.gather("wood", Math.max(100, n), 100);
+            await this.p.gather("wood", Math.max(100, n), 40);
           } else if (raw === "stone") {
             await this.p.gather("stone", n);
           }

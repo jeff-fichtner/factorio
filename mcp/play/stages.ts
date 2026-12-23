@@ -7,6 +7,7 @@ import type { Plan } from "./player.ts";
 export interface Stage { name: string; plan: Plan[]; after?: string }
 
 const pair = (list: Plan[], from: number, to: number): Plan[] => list.slice(from * 2, to * 2);
+const cells = (recipe: string, places: [number, number][]): Plan[] => places.flatMap(([col, row]) => cellPlan({ recipe, machine: "assembling-machine-1", col, row }));
 const link: Plan[] = [{ name: "small-electric-pole", x: -13.5, y: 4.5 }];
 
 export const stages: Stage[] = [
@@ -30,6 +31,11 @@ export const stages: Stage[] = [
   { name: "magazines", plan: cellPlan({ recipe: "firearm-magazine", machine: "assembling-machine-1", col: 0, row: 5 }) },
   { name: "eight labs", plan: labs.slice(0, 8) },
   { name: "guards", plan: guards },
+  { name: "green", after: "logistic-science-pack", plan: [
+    ...cells("logistic-science-pack", [[1, 2], [1, 3], [1, 4]]), ...cells("copper-cable", [[2, 2]]), ...cells("electronic-circuit", [[2, 3]]), ...cells("inserter", [[2, 0]]), ...cells("transport-belt", [[2, 1]]),
+    ...cells("logistic-science-pack", [[2, 4], [2, 5]]),
+    ...[-46, -36].flatMap((x) => [-3, 23].flatMap((y) => [{ name: "gun-turret", x, y }, { name: "gun-turret", x: x + 2, y }])),
+  ] },
   { name: "iron west", plan: ironWest.plans.flat() },
   { name: "boiler 3", plan: boiler(3, "top") },
   { name: "copper east", plan: copperEast.plans.flat() },

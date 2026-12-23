@@ -245,6 +245,9 @@ export class Player {
     }
   }
 
+  /** Places for a drill with no ore left under them. */
+  readonly barren = new Set<string>();
+
   /** Lets game time pass, fast. Answers what ended it. */
   async wait(seconds: number, until?: Record<string, unknown>, speed = 1000): Promise<Task> {
     const { tick } = await this.check();
@@ -265,7 +268,14 @@ export class Player {
     }
   }
 
-  async build(plan: Plan, items?: Items): Promise<Entity> {
+  async build(plan: Plan, items?: Items): Promise<Entity | undefined> {
+    if (plan.name.endsWith("mining-drill")) {
+      const { resources } = await this.op<{ resources?: Items }>("find", { near: { x: plan.x, y: plan.y }, radius: 1.5, type: "resource", limit: 1 });
+      if (Object.keys(resources ?? {}).length === 0) {
+        this.barren.add(at(plan));
+        return undefined;
+      }
+    }
     await this.go(plan, 8.5);
     const place = async () => (await this.op<{ built: Entity & { position: Point } }>("build", { item: plan.name, position: { x: plan.x, y: plan.y }, direction: plan.direction ?? 0, recipe: plan.recipe, type: plan.type, items })).built;
     let built: Entity & { position: Point };
@@ -328,8 +338,10 @@ export class Player {
   }
 
   /** What of a layout does not stand yet. */
+  /** What of a layout does not stand yet, each place once: two parts of a layout may share a pole. */
   missing(layout: Plan[]): Plan[] {
-    return layout.filter((p) => this.standing.get(at(p))?.name !== p.name);
+    const places = new Map(layout.map((p) => [at(p), p]));
+    return [...places.values()].filter((p) => this.standing.get(at(p))?.name !== p.name && !this.barren.has(at(p)));
   }
 
   async put(entity: Entity, items: Items, slot?: string): Promise<Items> {

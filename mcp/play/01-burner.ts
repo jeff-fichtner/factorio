@@ -1,5 +1,5 @@
 import { tour } from "./burners.ts";
-import { at, clock, Player, type Entity, type Plan } from "./player.ts";
+import { at, clock, Player, type Plan } from "./player.ts";
 
 /** Burner drills feeding furnaces, grown from their own plates; coal and stone into chests. Goes on until all of it stands, or the units with these x: node play/01-burner.ts [22,24,4] */
 const only = process.argv[2]?.split(",").map(Number);
@@ -11,9 +11,9 @@ const smelter = (x: number, y: number, up: boolean): Plan[] => [
   { name: "burner-mining-drill", x, y, direction: up ? 0 : 8 }, { name: "stone-furnace", x, y: up ? y - 2 : y + 2 },
 ];
 const order: Plan[][] = [
-  smelter(22, 44, true), smelter(24, 44, true), smelter(26, 44, true),
+  smelter(20, 48, true), smelter(22, 48, true), smelter(24, 48, true),
   [{ name: "iron-chest", x: -20.5, y: 46.5 }, { name: "burner-mining-drill", x: -22, y: 47, direction: 4 }],
-  smelter(28, 44, true), smelter(20, 44, true), smelter(4, 57, true),
+  smelter(28, 44, true), smelter(4, 57, true),
   [{ name: "iron-chest", x: -20.5, y: 43.5 }, { name: "burner-mining-drill", x: -22, y: 44, direction: 4 }],
   smelter(30, 44, true), smelter(6, 57, true), smelter(18, 44, true), smelter(8, 57, true),
 ];
@@ -66,8 +66,10 @@ for (const unit of order) {
     await p.gather("coal", 40);
   }
   for (const e of todo) {
-    const built: Entity = await p.build(e, e.name === "iron-chest" ? undefined : { coal: 5 });
-    console.log(`  ${built.name} ${at(built)}`);
+    const built = await p.build(e, e.name === "iron-chest" ? undefined : { coal: 5 });
+    if (built !== undefined) {
+      console.log(`  ${built.name} ${at(built)}`);
+    }
   }
   await round();
   await say(`${todo.map((e) => e.name).join("+")}`);

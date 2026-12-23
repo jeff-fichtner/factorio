@@ -73,7 +73,8 @@ tools in place. The mod's own files come in with `restart_game`.
 - Events: `watch`, `unwatch`, `events`.
 - Seeing: `screenshot` (needs a game with a window).
 - Knowing where it stands: `state` (character, inventory, research, time), `find` (what is near, ore added up),
-  `inspect` (one entity: recipe, contents, power, what an inserter joins).
+  `inspect` (one entity: recipe, contents, power, what an inserter joins), `survey` (everything of yours that stands, in
+  short), `terrain` (an area drawn as characters, with its ore added up).
 - Acting as the player: `walk_to`, `mine`, `gather` (from nature, until the count), `craft`, `build`, `put`, `take`,
   `pick_up`, `configure` (recipe, filters, limits, requests), `rotate`, `research`, `launch_rocket`, `wait`, `task`,
   `cancel`. Reach, costs and recipes are the game's.
@@ -99,6 +100,15 @@ tools in place. The mod's own files come in with `restart_game`.
   research).
 - `records.jsonl`: written by play. A line per build placed (the game's own name, the map's seed, the tick, what was placed and
   where, and the opening step it was), per outcome judged, and per research step seen done.
+
+## Playing a run by script
+`play/` holds scripts that play one map, seed 1014, with the same requests the tools send. They read `.env.own`, a settings file
+like `.env` with a port and data folder of its own. Coordinates are in `play/layout.ts`, the order of building in `play/stages.ts`.
+- `main.ts` tours the factory, fills machines and turrets, builds the next stage and researches; `go.sh` runs it and says how
+  things stand.
+- `creep.ts` clears a nest with turrets carried forward, `nests.ts` lists nests, `near.ts` enemies, `look.ts` buildings.
+- `loot.ts` and `corpses.ts` fetch what a dead character left; `bait.ts` draws biters to turrets.
+- `quiet.ts`, `01-burner.ts` and `stock.ts` start again from bare hands.
 
 ## Checks
 `npm run check` type-checks and runs the tests, each file with a game and a data folder of its own, four at a

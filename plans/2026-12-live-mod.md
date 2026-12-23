@@ -113,6 +113,66 @@ unmodified. Nothing was put back. A window is refused by default since. What was
 - The version of the game from factorio.com has no Steam in it. Steam owners are said to get it by
   linking their account; not tried.
 
+## Step 7: a whole fair game, to the rocket
+Branch `factorio-rocket`. Played by `mcp/play/`, headless, in `out/run` (not in git), on port 34377. The run is called
+"rocket", game id `d80d7141`, started 2026-12-23. It ends with the rocket or at 48 hours of game time (tick 10,368,000).
+
+**Seed 1014**, default map settings and difficulty, biters on. Chosen before the run from previews of seeds 1000 to 1031, for
+iron, copper, coal, stone and water within 80 tiles of the start.
+
+### Where it stands: 28h06, not finished
+- Save `rocket-15-handoff`, tick 6,076,110. The game is stopped.
+- Standing: three boilers, 8 labs, 25 electric drills with their furnaces on iron, copper and coal, red science and magazine
+  assemblers, 13 gun turrets (12 loaded). Ten of the drills were without power.
+  Damage and fire rate at level 2, heavy armour, military 2 and green science are researched. Green science is still made by hand: its machines are planned (stage "green"), not built.
+- The character had just died near (23, 54). Its bag, with the submachine gun and the armour, lies there. Bags last about 15
+  minutes of the game.
+- Evolution 0.35, 69 deaths. About 12 small spitters and biters stand in and east of the iron field.
+- Far from the rocket: no oil, no blue science. Reaching it in the 20 hours left is unlikely.
+
+### What is next
+1. Bring the game up, fetch the bag at once (`corpses.ts` or `loot.ts`), equip, refill the turrets (`go.sh`).
+2. Clear the nest at (122, 50), the source of most attacks, then (-93, 21) and (-55, -85), with `creep.ts`: ten turrets, 150
+   magazines and more. Piercing rounds can be made now (military 2) and nothing uses them yet.
+3. Stage "green", then iron west, more labs. Then the oil at (80, 234).
+4. `main.ts` asks for techs that wait on a trigger (oil processing needs a pumpjack at work) on every tour: leave them out.
+
+### What was learned
+- **Quiet first.** With one boiler, four labs, five burner drills and science made by hand, nothing attacked from 17h03 to 22h36.
+  Damage 1 and 2 and fire rate 1 came in that time. It should have been the opening.
+- Medium biters take 4 off every bullet. A basic one does about 1; with damage 2 in a turret, about 4.
+- A turret without magazines is lost, and what it guarded with it. Nothing is built while one is empty.
+- Nests that grow near the base are cleared by carrying turrets forward. It costs about 100 magazines a nest.
+- One life can lead biters away from the place of return, so that the next can run for the bag.
+- Ore dug by hand from the edge of a patch leaves places where a drill cannot stand.
+
+### Timeline
+| Game time | What |
+|---|---|
+| 0h28 | First burner drills and furnaces |
+| 0h48 | Steam power, a lab, automation researched |
+| 1h00 | First attack, no turrets: base lost |
+| 2h02 to 5h06 | Five nests cleared with turrets |
+| 5h40 | 39 smelters, 4 boilers, 32 turrets |
+| 5h46 | All of it razed: most turrets had no ammunition |
+| 6h28 to 10h00 | Lost: a script waited on after the character died |
+| 11h00 to 13h26 | Nests cleared at (72, -23), (-112, -58), (16, 42) on the iron field, most of (-153, 85) |
+| 14h16 to 15h46 | Lost: the loop waited for one copper plate, its fires out of coal |
+| 16h08 to 16h51 | Base rebuilt with guards, 4 labs; razed by 16h58 by medium biters |
+| 17h03 to 22h36 | Quiet stage: damage 2, fire rate 1, steel, heavy armour, green science, military 2 |
+| 24h33 | Base stands under 16 loaded turrets |
+| 25h23 | 36 loaded turrets, 8 labs, red science by machine |
+| 22h55 to 26h00 | No copper: a wrong check in the script left out every new drill |
+| 26h12 | Attack takes half the turrets, short of magazines through a fault in the script |
+| 28h06 | Handed over |
+
+### Loads
+One, at tick 7,914 (2 minutes in), to bring new reading tools of the mod into the game. None to undo a loss. Starting again from
+`rocket-15-handoff` will be the second. The tools write each to `library/records.jsonl`.
+
+### Refused, and not worked around
+Nothing the fair run refuses was used: no `lua`, no `set`, no instant builds.
+
 ## The guide, once built on top
 Decided by Jeff on 2026-12-21: a guide follows science, then safety, then the rocket.
 1. Science: keep the current research supplied; each step is what to set up so its packs get made.
@@ -204,3 +264,5 @@ The throwaway reader and drive-test mods and the test client are in `out/`, not 
   smelted, crafted, built steam power, a lab and an assembler, researched automation), saved, stopped, started again and
   went on, in 40 s. 82 tests pass. The one windowed run changed Jeff's Steam Cloud. Live Link 0.3.0, not yet copied into
   the game's mods folder.
+- 2026-12-23: step 7 under way: the fair run stands at 28h06 of 48, no rocket. Two reading tools added, `survey` and `terrain`; the
+  opening book tells games apart by a name of their own.

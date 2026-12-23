@@ -50,6 +50,38 @@ rather than written tool by tool.
      of Live Link; the running game reports the changes in force, and a failing one stops the start
      with its name.
 
+## Step 6: the AI runs the whole game (piece 1 of the playthrough)
+Started 2026-12-23. The game starts itself on its own save, in its own data folder, and every control
+a run to the rocket needs is a tool. The guide in the game and the playthrough itself come after.
+
+### What a player does that the tools lacked
+Named before building, by walking a run from the first ore to the launch:
+
+| A run needs | Lacking | Built as |
+|---|---|---|
+| Know where it stands: character, inventory, power, what is near | only `lua` or many `get`s | `state`, `find`, `inspect` |
+| Gather wood, stone, coal, ore by amount | `mine` takes one thing in reach | `gather`: nearest, walk, mine, until the count |
+| Set a recipe on a machine | none | `configure` |
+| Filters, chest limits, splitter priorities, logistic requests | none | `configure` |
+| Put fuel, ingredients, modules, ammunition in; take products out | only at building time | `put`, `take` |
+| Turn a building; pick it up again | none; `mine` | `rotate`, `mine` |
+| Pick up what lies on the ground | none | `pick_up` |
+| Belts and pipes along a route, under obstacles | one `build` per tile | `lay` |
+| Poles from a power source to a machine | one `build` per pole | `lay` |
+| An inserter between two things, facing the right way | working out tile and direction | `build_inserter` |
+| Blueprints: read, place as ghosts, build the ghosts by hand | only `save_build` | `blueprint`, `build_ghosts` |
+| Research: what can be researched, queue, cancel | `call` by name | `research` |
+| Wear armour, hold guns, load them, fill an equipment grid | none | `equip` |
+| Fight: shoot, throw grenades and capsules, eat fish | none | `fight`, `use_item` |
+| Repair with repair packs | none | `repair` |
+| Drive a car or tank; get in and out | none | `drive` |
+| Come back after dying | none for a character without a player | the mod does it, as freeplay would |
+| The rocket: silo state, parts, launch | `call` by name | `inspect`, `put`, `launch_rocket` |
+| Let time pass, fast, and stop at a condition | none | `speed`, `wait` |
+
+Left out, because a run to the rocket can do without them: trains (rails, schedules), circuit network
+conditions, and commanding spidertrons. Outside a fair run `lua` and `call` still reach them.
+
 ## The guide, once built on top
 Decided by Jeff on 2026-12-21: a guide follows science, then safety, then the rocket.
 1. Science: keep the current research supplied; each step is what to set up so its packs get made.

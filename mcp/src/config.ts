@@ -1,8 +1,14 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 
-/** Where the running game is and how to reach it. Every value is required: none has a default. */
+/**
+ * Where the running game is and how to reach it. A server serves one game. With FACTORIO_OWN_DATA it is the AI's own,
+ * which the server starts and stops in that data folder. Without it, it is a game a person starts, which the server
+ * only connects to: starting one then says that the variable is not set.
+ */
 export interface Config {
+  /** The AI's own data folder, when this server runs the AI's own game. */
+  ownData?: string;
   /** The port the game's Lua UDP socket listens on: the number after --enable-lua-udp. */
   port: number;
   /** The game's script-output folder, where screenshots are written. */
@@ -23,6 +29,17 @@ function required(name: string): string {
   return value.trim();
 }
 
+/** The AI's data folder, refused when it is where a person's game keeps its saves and mods. */
+function ownDataFolder(value: string): string {
+  const folder = resolve(value);
+  const person = resolve(required("APPDATA"), "Factorio");
+  const inside = relative(person, folder);
+  if (inside === "" || (!inside.startsWith("..") && !isAbsolute(inside))) {
+    throw new Error(`FACTORIO_OWN_DATA is inside the game's own data folder, which belongs to a person: ${folder}`);
+  }
+  return folder;
+}
+
 /** Reads the configuration from the environment and fails on the first value missing or wrong. */
 export function loadConfig(): Config {
   const portText = required("FACTORIO_LIVE_PORT");
@@ -34,11 +51,15 @@ export function loadConfig(): Config {
   if (!existsSync(join(install, "doc-html", "runtime-api.json"))) {
     throw new Error(`FACTORIO_INSTALL has no doc-html/runtime-api.json: ${install}`);
   }
-  const scriptOutput = required("FACTORIO_SCRIPT_OUTPUT");
   const library = required("FACTORIO_LIBRARY");
   if (!existsSync(join(library, "builds"))) {
     throw new Error(`FACTORIO_LIBRARY has no builds folder: ${library}`);
   }
+  if (process.env["FACTORIO_OWN_DATA"] !== undefined) {
+    const ownData = ownDataFolder(required("FACTORIO_OWN_DATA"));
+    return { ownData, port, scriptOutput: join(ownData, "script-output"), install, library, mods: join(ownData, "mods") };
+  }
+  const scriptOutput = required("FACTORIO_SCRIPT_OUTPUT");
   const mods = required("FACTORIO_MODS");
   if (!existsSync(join(mods, "live-link", "info.json"))) {
     throw new Error(`FACTORIO_MODS has no live-link mod folder: ${mods}`);

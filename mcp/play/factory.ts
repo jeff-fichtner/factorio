@@ -332,7 +332,7 @@ export class Factory {
       const yields = recipe.out[product]!;
       const loose = this.#stored(product, stations) + (held[product] ?? 0);
       // Science is made as fast as it goes; of all else what is ordered, and enough ahead for what uses it.
-      const enough = product.endsWith("-science-pack") ? Infinity : (extra[product] ?? 0) + (using[product] ?? 0) * 2.5;
+      const enough = product.endsWith("-science-pack") ? Infinity : (extra[product] ?? 0) + (using[product] ?? 0) * (this.horizon > 1200 ? 1.2 : 2.5);
       // What lies inside other machines counts as stock but cannot be had: what is asked for now is made in any case.
       const asked = Math.max(0, ((using[product] ?? 0) - loose) / yields);
       const runs = Math.min(Math.max(remaining[name] ?? 0, asked), Math.max(0, (enough - loose) / yields));
@@ -496,6 +496,28 @@ export class Factory {
       await this.p.put(e, { coal: 30 });
       held.coal! -= 30;
     }
+  }
+
+  /** Digs iron ore by hand and puts it into furnaces that stand idle on the iron: the way out when no drill is left to make plates for a drill. */
+  async ironByHand(count: number): Promise<void> {
+    const idle = this.#all.filter((e) => e.name.endsWith("furnace") && e.x > 10 && e.x < 42 && e.y > 44 && e.y < 72 && (e.holds?.["iron-ore"] ?? 0) === 0).slice(0, 5);
+    if (idle.length === 0) {
+      return;
+    }
+    console.log(`  ${clock(this.tick)} digs ${count} iron ore by hand`);
+    await this.p.go({ x: 25, y: 44 }, 6);
+    await this.p.gather("iron-ore", count, 40);
+    const coal = await this.p.have("coal");
+    if (coal < 5 * idle.length) {
+      await this.fetch({ coal: 100 });
+    }
+    for (const e of idle) {
+      await this.p.put(e, { "iron-ore": Math.floor(count / idle.length) });
+      if ((e.holds?.coal ?? 0) < 3) {
+        await this.p.put(e, { coal: 5 }, "fuel");
+      }
+    }
+    await this.p.wait(count / idle.length / 0.3);
   }
 
   /** Digs coal by hand when what lies about does not fill the fires: nothing else brings the first of it to the drills that dig more. */

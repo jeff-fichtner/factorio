@@ -98,6 +98,10 @@ async function makings(items: Items): Promise<Items> {
 
 /** Makes so many magazines more. Those loaded in the gun count as held but are not in the bag, so only the new ones are billed. */
 async function rounds(more: number): Promise<Items> {
+  // What lies in the stores first: new ones take plates.
+  if (Object.keys(await f.fetch({ "firearm-magazine": more })).length === 0) {
+    return {};
+  }
   const lacking = await f.fetch(f.bill({ "firearm-magazine": more }, { ...(await p.inventory()), "firearm-magazine": 0 }));
   if (Object.keys(lacking).length === 0) {
     await p.craft({ "firearm-magazine": (await p.have("firearm-magazine")) + more });
@@ -200,6 +204,8 @@ async function launch(): Promise<boolean> {
 let rocketParts = 0;
 
 async function step(): Promise<boolean> {
+  // A wait or a fight that was cut short leaves the game at another speed.
+  await p.speed(SPEED);
   const done = await f.researched();
   const at = research.findIndex((g) => g.wanted.some((t) => !done.has(t)));
   const group = research.at(at)!;
@@ -209,11 +215,17 @@ async function step(): Promise<boolean> {
   // A round through the whole factory takes a quarter of an hour, so each visit brings more than that.
   f.horizon = done.has("chemical-science-pack") ? 2400 : 1200;
   const began = (await p.check()).tick;
+  if (done.has("gun-turret")) {
+    await arm();
+  }
   const { short } = await f.tour();
   toured = Math.round((f.tick - began + (await p.check()).tick - began) / 60);
   await f.look();
   const upTo = last === undefined ? stages : stages.slice(0, stages.findIndex((s) => s.name === last) + 1);
-  const stage = upTo.find((s) => isOpen(s, done) && !isDone(s));
+  // With hardly a plate left, what makes plates comes before all that takes them, but for the power it runs on.
+  const starved = (f.stock(await p.inventory())["iron-plate"] ?? 0) < 400;
+  const open = upTo.filter((s) => isOpen(s, done) && !isDone(s));
+  const stage = open[0]?.name === "power" || !starved ? open[0] : open.find((s) => s.name.startsWith("iron")) ?? open[0];
   const study = await f.study(done);
   if (await launch()) {
     return true;
@@ -233,9 +245,11 @@ async function step(): Promise<boolean> {
     sweeping = await nests();
     lastSweep = f.tick;
   }
-  const forRounds = Object.keys(lacking).length > 0;
-  // Something that stood and is gone comes before any nest: it may be the pole that everything hangs on.
-  const broken = stage?.plan !== undefined && upTo.slice(upTo.indexOf(stage) + 1).some((s) => s.plan !== undefined && s.plan.some((e) => e.after === undefined && e.change !== true) && isDone(s));
+  // Without plates for rounds, what makes plates is the only way to them.
+  const forRounds = Object.keys(lacking).length > 0 && !starved;
+  // Power, coal and metal that stood and are gone come before any nest: it may be the pole that everything hangs on. A lost turret does not:
+  // the nest is what took it.
+  const broken = stage?.plan !== undefined && /^(power|coal|boiler|iron|copper)/.test(stage.name) && !/again/.test(stage.name) && upTo.slice(upTo.indexOf(stage) + 1).some((s) => s.plan !== undefined && s.plan.some((e) => e.after === undefined && e.change !== true) && isDone(s));
   if (!forRounds && sweeping.length > 0 && (!broken || f.tick - lastSweep > 60 * 3600)) {
     // What the kit lacks may wait for what a stage repairs, so building goes on beside it.
     const kit = await sweep(sweeping, done.has("chemical-science-pack") ? LATE_KIT : KIT);
@@ -265,6 +279,10 @@ async function step(): Promise<boolean> {
       return false;
     }
     f.keep = { "iron-plate": 200, "copper-plate": 100 };
+  }
+  if (starved && lacking["iron-plate"] !== undefined && done.has("electric-mining-drill")) {
+    await f.ironByHand(150);
+    changed = f.tick;
   }
   ordered = Object.fromEntries(Object.entries(lacking).filter(([item]) => !/^(iron|copper)-plate$|^stone|^coal$|^wood$/.test(item)));
   // Until machines make them, red and green science are made by hand, from what building leaves.
@@ -316,7 +334,7 @@ while (Date.now() < until && !finished) {
         lastSweep = f.tick + 15 * 3600;
       }
       await recover().catch((e: Error) => { if (!(e instanceof Died)) { throw e; } });
-    } else if (error instanceof GameError || /could not walk|no way off|not enough to make more|nothing else gives/.test((error as Error).message)) {
+    } else if (error instanceof GameError || /could not walk|no way off|not enough to make more|nothing else gives|no answer from the game/.test((error as Error).message)) {
       // What biters destroyed since the last look is not there to be walked to or filled; the next step goes by what stands.
       console.log(clock(f.tick), "  ", (error as Error).message.slice(0, 220));
       if (++faults > 5) {

@@ -2,7 +2,6 @@ import { Player } from "./player.ts";
 
 /** Where nests stand on the map known so far, by group: node play/nests.ts <radius> */
 const p = new Player();
-await p.begin(10);
 const { entities } = await p.op<{ entities: Record<string, { name: string; position: { x: number; y: number } }> }>("find", { near: { x: 0, y: 20 }, radius: Number(process.argv[2] ?? 400), force: "enemy", type: ["unit-spawner", "turret"], limit: 500 });
 const groups: { x: number; y: number; n: number; s: number }[] = [];
 for (const e of Object.values(entities)) {

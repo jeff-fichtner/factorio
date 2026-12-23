@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { GameError } from "../src/link.ts";
 import { clearNest } from "./clear.ts";
 import { comeHome, trip } from "./outpost.ts";
-import { Factory, neededFor, near } from "./factory.ts";
+import { Factory, near, waitsFor } from "./factory.ts";
 import { burners } from "./opening.ts";
-import { add, clock, Died, far, Player, type Entity, type Items, type Point } from "./player.ts";
+import { Library } from "../src/library.ts";
+import { add, clock, Died, far, Full, Player, type Entity, type Items, type Point } from "./player.ts";
 import { rows } from "./layout.ts";
 import { research, stages, type Stage } from "./stages.ts";
 
@@ -36,6 +37,11 @@ const SMALL_KIT: Items = { "gun-turret": 12, "firearm-magazine": 400 };
 const p = new Player();
 await p.begin(SPEED, 100_000);
 const f = new Factory(p);
+if (last !== undefined && !stages.some((s) => s.name === last)) {
+  throw new Error(`no stage named ${last}; there are: ${stages.map((s) => s.name).join(", ")}`);
+}
+/** The name this game keeps in its saves: two games on one map, or in one folder, are told apart by it. */
+const { game: GAME } = await p.op<{ game: string }>("situation", { new_game_name: Library.newId() });
 const until = Date.now() + Number(seconds) * 1000;
 let changed = 0;
 let told = "";
@@ -46,7 +52,13 @@ let lastRaid = -Infinity;
 let sweeping: Point[] = [];
 let saidKit = -Infinity;
 
-const say = (what: string) => console.log(clock(f.tick), what);
+/** When the next trip to the outpost may begin: one that brought nothing is not repeated at once. */
+let nextTrip = 0;
+
+const say = (what: string) => console.log(clock(p.tick), what);
+
+/** Faults the next step can get over: what biters destroyed since the last look is not there to be walked to or filled. */
+const passing = (error: unknown) => error instanceof GameError || error instanceof Full || /could not walk|no way off|no way over|not enough to make more|nothing else gives|no answer from the game/.test((error as Error).message);
 
 /** After a death: up again, to the bag if nothing stands near it, and the gun back in hand. */
 async function recover(): Promise<void> {
@@ -65,7 +77,14 @@ async function recover(): Promise<void> {
       console.log(`  a bag at ${Math.round(bag.position.x)},${Math.round(bag.position.y)} is left: enemies stand round it`);
       continue;
     }
-    await p.take({ ...bag, x: bag.position.x, y: bag.position.y });
+    try {
+      await p.take({ ...bag, x: bag.position.x, y: bag.position.y });
+    } catch (error) {
+      if (!passing(error)) {
+        throw error;
+      }
+      console.log(`  a bag at ${Math.round(bag.position.x)},${Math.round(bag.position.y)} is left: ${(error as Error).message.slice(0, 160)}`);
+    }
   }
   await arm();
 }
@@ -143,7 +162,7 @@ async function sweep(where: Point[], kit: Items): Promise<Items> {
       cleared.add(`${nest.x},${nest.y}`);
       writeFileSync(CLEARED, JSON.stringify([...cleared]));
     }
-    changed = f.tick;
+    changed = p.tick;
   }
   f.keep = {};
   return {};
@@ -153,31 +172,23 @@ p.rows = rows;
 const isDone = (s: Stage) => s.plan !== undefined ? p.missing(s.plan).length === 0 : s.nests!.every((n) => cleared.has(`${n.x},${n.y}`));
 /** What the stage in hand lacks and machines make, so that they make it. */
 let ordered: Items = {};
-/** A stage whose parts need no technology waits for what the one before it does, so that none is built out of its turn. */
-const FROM_THE_START = new Set(["steam-power", "electronics", "automation-science-pack"]);
-const needs = new Map<Stage, Set<string>>();
-let before = new Set<string>();
-for (const s of stages) {
-  const own = new Set([...neededFor(s.plan ?? []), ...(s.after === undefined ? [] : [s.after])].filter((t) => !FROM_THE_START.has(t)));
-  before = own.size === 0 ? before : own;
-  needs.set(s, before);
-}
+const needs = waitsFor(stages);
 const isOpen = (s: Stage, done: Set<string>) => [...needs.get(s)!].every((t) => done.has(t));
 /** Technologies worth their plates whatever is being saved up for: most of what is built waits for them. */
 const URGENT = new Set(["gun-turret", "military", "electric-mining-drill", "automation", "logistic-science-pack"]);
 /** Nests of the stages found gone, kept beside the game's saves so that the next script knows. */
-const CLEARED = join(p.data, "cleared.json");
+const CLEARED = join(p.data, `cleared-${GAME}.json`);
 const cleared = new Set<string>(existsSync(CLEARED) ? JSON.parse(readFileSync(CLEARED, "utf8")) as string[] : []);
 
 /** Saves the game every half hour of its time, with a copy in the folder PLAY_SAFE names. */
 async function keep(): Promise<void> {
-  if (f.tick < nextSave) {
+  if (p.tick < nextSave) {
     return;
   }
-  const name = `play-${clock(f.tick)}`;
+  const name = `play-${clock(p.tick)}`;
   await p.game.save(name, true);
-  copyFileSync(join(p.data, "saves", `${name}.zip`), join(SAFE, `${name}.zip`));
-  nextSave = f.tick + 30 * 3600;
+  copyFileSync(join(p.data, "saves", `${name}.zip`), join(SAFE, `${GAME}-${name}.zip`));
+  nextSave = p.tick + 30 * 3600;
 }
 
 /** Launches the rocket once it stands ready. Answers whether one has gone up. */
@@ -189,7 +200,7 @@ async function launch(): Promise<boolean> {
   const { rocket } = await p.op<{ rocket: { status: string; parts: number; of: number } }>("inspect", { entity: { $handle: silo.$handle } });
   if (rocket.parts !== rocketParts) {
     rocketParts = rocket.parts;
-    changed = f.tick;
+    changed = p.tick;
     say(`the rocket: ${rocket.parts} of ${rocket.of} parts, ${rocket.status}`);
   }
   if (rocket.status !== "rocket_ready") {
@@ -204,7 +215,7 @@ async function launch(): Promise<boolean> {
     if (rockets_launched > 0) {
       say(`rockets launched: ${rockets_launched}`);
       await p.game.save("rocket-launched", true);
-      copyFileSync(join(p.data, "saves", "rocket-launched.zip"), join(SAFE, "rocket-launched.zip"));
+      copyFileSync(join(p.data, "saves", "rocket-launched.zip"), join(SAFE, `${GAME}-rocket-launched.zip`));
       return true;
     }
   }
@@ -236,11 +247,11 @@ async function step(): Promise<boolean> {
   const plates = f.stock(await p.inventory())["iron-plate"] ?? 0;
   f.fuelOnly = done.has("chemical-science-pack") && plates < 1500 && emptyTurrets() > 3;
   const { short } = await f.tour();
-  toured = Math.round((f.tick - began + (await p.check()).tick - began) / 60);
+  toured = Math.round(((await p.check()).tick - began) / 60);
   await f.look();
   // Once plates come from the outpost, what stood on the spent iron at home is not put up again.
   const wanted = done.has("production-science-pack") ? stages.filter((s) => !/iron/.test(s.name)) : stages;
-  const upTo = last === undefined ? wanted : wanted.slice(0, wanted.findIndex((s) => s.name === last) + 1);
+  const upTo = last === undefined ? wanted : wanted.filter((s) => stages.indexOf(s) <= stages.findIndex((s) => s.name === last));
   // With hardly a plate left of iron or of copper, what makes it comes before all that takes it, but for the power it runs on.
   const starved = (f.stock(await p.inventory())["iron-plate"] ?? 0) < 400;
   const open = upTo.filter((s) => isOpen(s, done) && !isDone(s));
@@ -250,16 +261,17 @@ async function step(): Promise<boolean> {
   if (await launch()) {
     return true;
   }
-  if (last !== undefined && upTo.every(isDone)) {
+  if (last !== undefined && upTo.length > 0 && upTo.every(isDone)) {
     return true;
   }
-  // The home patch is dug out by the time purple science is known: plates come from the outpost.
-  if (done.has("production-science-pack") && (f.stock(await p.inventory())["iron-plate"] ?? 0) < 1000) {
+  // The home patch is dug out by the time purple science is known: plates come from the outpost, which hangs on medium poles.
+  if (done.has("production-science-pack") && done.has("electric-energy-distribution-1") && p.tick >= nextTrip && (f.stock(await p.inventory())["iron-plate"] ?? 0) < 1000) {
     say("to the outpost for iron");
     f.keep = {};
-    await trip(p, f);
-    changed = f.tick;
-    say(`back with ${await p.have("iron-plate")} plates`);
+    const brought = await trip(p, f);
+    changed = p.tick;
+    nextTrip = brought >= 1000 ? 0 : p.tick + 30 * 3600;
+    say(`back with ${brought} plates`);
     return false;
   }
   let lacking: Items = {};
@@ -269,9 +281,9 @@ async function step(): Promise<boolean> {
     // A turret without rounds comes before anything else is built.
     lacking = await rounds(Math.min(100, 10 * empty));
   }
-  if (Object.keys(lacking).length === 0 && f.tick - lastSweep > (done.has("physical-projectile-damage-4") ? 45 : 15) * 3600 && done.has("gun-turret") && stages.filter((s) => s.nests !== undefined).every((s) => isDone(s))) {
+  if (Object.keys(lacking).length === 0 && p.tick - lastSweep > (done.has("physical-projectile-damage-4") ? 45 : 15) * 3600 && done.has("gun-turret") && stages.filter((s) => s.nests !== undefined).every((s) => isDone(s))) {
     sweeping = await nests();
-    lastSweep = f.tick;
+    lastSweep = p.tick;
   }
   // Without plates for rounds, what makes plates is the only way to them.
   const forRounds = Object.keys(lacking).length > 0 && !starved;
@@ -280,32 +292,32 @@ async function step(): Promise<boolean> {
   const broken = stage?.plan !== undefined && /^(power|coal|boiler|iron|copper)/.test(stage.name) && !/again/.test(stage.name) && upTo.slice(upTo.indexOf(stage) + 1).some((s) => s.plan !== undefined && s.plan.some((e) => e.after === undefined && e.change !== true) && isDone(s));
   // A kit is a thousand plates: it goes out from plenty, not from what repairs need.
   const plenty = !done.has("chemical-science-pack") || (f.stock(await p.inventory())["iron-plate"] ?? 0) > 6000;
-  if (!forRounds && !plenty && !broken && f.tick - lastRaid > 20 * 3600) {
+  if (!forRounds && !plenty && !broken && p.tick - lastRaid > 20 * 3600) {
     // A nest at the wall sends more than the wall can take, so it is worth a small kit even then.
     const close = (await nests()).filter((n) => n.x > -110 && n.x < 165 && n.y > -80 && n.y < 145);
     if (close.length > 0) {
       const kit = await sweep(close, SMALL_KIT);
       if (Object.keys(kit).length === 0) {
-        lastRaid = f.tick;
+        lastRaid = p.tick;
         return false;
       }
-      if (f.tick - saidKit > 10 * 3600) {
+      if (p.tick - saidKit > 10 * 3600) {
         say(`${close.length} nests at the wall, the kit lacks ${JSON.stringify(kit)}`);
-        saidKit = f.tick;
+        saidKit = p.tick;
       }
     }
   }
-  if (!forRounds && plenty && sweeping.length > 0 && (!broken || f.tick - lastSweep > 60 * 3600)) {
+  if (!forRounds && plenty && sweeping.length > 0 && (!broken || p.tick - lastSweep > 60 * 3600)) {
     // What the kit lacks may wait for what a stage repairs, so building goes on beside it.
     const kit = await sweep(sweeping, done.has("chemical-science-pack") ? LATE_KIT : KIT);
     if (Object.keys(kit).length === 0) {
       sweeping = [];
-      lastSweep = f.tick - 10 * 3600;
+      lastSweep = p.tick - 10 * 3600;
       return false;
     }
-    if (f.tick - saidKit > 10 * 3600) {
+    if (p.tick - saidKit > 10 * 3600) {
       say(`${sweeping.length} nests to clear, the kit lacks ${JSON.stringify(kit)}`);
-      saidKit = f.tick;
+      saidKit = p.tick;
     }
   }
   if (forRounds) {
@@ -320,14 +332,14 @@ async function step(): Promise<boolean> {
       // Which few, when it is a repair, tells what keeps going missing.
       const which = todo.length < 6 ? `: ${todo.map((e) => `${e.name} ${e.x},${e.y}`).join(", ")}` : `, ${todo.length} parts`;
       say(`built ${stage.name}${which} (tour ${toured}s)`);
-      changed = f.tick;
+      changed = p.tick;
       return false;
     }
     f.keep = { "iron-plate": 200, "copper-plate": 100 };
   }
   if (starved && lacking["iron-plate"] !== undefined && done.has("electric-mining-drill")) {
     await f.ironByHand(150);
-    changed = f.tick;
+    changed = p.tick;
   }
   ordered = Object.fromEntries(Object.entries(lacking).filter(([item]) => !/^(iron|copper)-plate$|^stone|^coal$|^wood$/.test(item)));
   // Until machines make them, red and green science are made by hand, from what building leaves.
@@ -351,8 +363,8 @@ async function step(): Promise<boolean> {
       say(`${line} | tour ${toured}s | short ${JSON.stringify(short)}`);
     }
     told = line;
-    changed = f.tick;
-  } else if (f.tick - changed > PATIENCE) {
+    changed = p.tick;
+  } else if (p.tick - changed > PATIENCE) {
     throw new Error(`nothing has changed for twenty minutes of the game: ${line}, short ${JSON.stringify(short)}`);
   }
   await p.wait(20);
@@ -363,7 +375,7 @@ let faults = 0;
 let finished = false;
 while (Date.now() < until && !finished) {
   try {
-    if (![...p.standing.values()].some((e) => e.name === "boiler" || e.name === "lab")) {
+    if (![...p.standing.values()].some((e) => near(e) && (e.name === "boiler" || e.name === "lab"))) {
       await burners(p);
       await f.look();
     }
@@ -372,26 +384,25 @@ while (Date.now() < until && !finished) {
     faults = 0;
   } catch (error) {
     if (error instanceof Died) {
-      console.log(clock(f.tick), "died at", Math.round(p.position.x), Math.round(p.position.y));
+      console.log(clock(p.tick), "died at", Math.round(p.position.x), Math.round(p.position.y));
       if (sweeping.length > 0) {
         // The nest won: the factory gets an hour of care before the next try, instead of one lost kit after another.
         sweeping = [];
-        lastSweep = f.tick + 15 * 3600;
+        lastSweep = p.tick + 15 * 3600;
       }
-      await recover().catch((e: Error) => { if (!(e instanceof Died)) { throw e; } });
-    } else if (error instanceof GameError || /could not walk|no way off|not enough to make more|nothing else gives|no answer from the game/.test((error as Error).message)) {
-      // What biters destroyed since the last look is not there to be walked to or filled; the next step goes by what stands.
-      console.log(clock(f.tick), "  ", (error as Error).message.slice(0, 220));
+      await recover().catch((e: Error) => { if (!(e instanceof Died) && !passing(e)) { throw e; } });
+    } else if (passing(error)) {
+      console.log(clock(p.tick), "  ", (error as Error).message.slice(0, 220));
       if (++faults > 5) {
         throw error;
       }
       // A death while it waits is met by the next step.
-      await p.wait(5).catch((e: Error) => { if (!(e instanceof Died)) { throw e; } });
+      await p.wait(5).catch((e: Error) => { if (!(e instanceof Died) && !passing(e)) { throw e; } });
     } else {
       throw error;
     }
   }
 }
 const s = await p.check().catch(() => undefined);
-console.log(clock(s?.tick ?? f.tick), finished ? "finished" : "time up", JSON.stringify(s?.inventory));
+console.log(clock(s?.tick ?? p.tick), finished ? "finished" : "time up", JSON.stringify(s?.inventory));
 p.end();

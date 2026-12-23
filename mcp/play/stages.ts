@@ -19,7 +19,7 @@ export const research: { wanted: string[]; extra?: Items }[] = [
   { wanted: ["heavy-armor", "physical-projectile-damage-2", "weapon-shooting-speed-2", "military-science-pack"], extra: { "steel-plate": 200 } },
   { wanted: ["oil-gathering", "plastics", "sulfur-processing", "chemical-science-pack"], extra: { "steel-plate": 400 } },
   { wanted: ["mining-productivity-1", "productivity-module", "physical-projectile-damage-3", "weapon-shooting-speed-3", "research-speed-1"], extra: { "steel-plate": 400 } },
-  { wanted: ["mining-productivity-2", "advanced-oil-processing", "lubricant", "low-density-structure"], extra: { "steel-plate": 400 } },
+  { wanted: ["electric-energy-distribution-1", "mining-productivity-2", "advanced-oil-processing", "lubricant", "low-density-structure"], extra: { "steel-plate": 400 } },
   { wanted: ["railway", "advanced-material-processing-2", "production-science-pack", "utility-science-pack", "research-speed-2"], extra: { "steel-plate": 400 } },
   { wanted: ["rocket-fuel", "concrete", "physical-projectile-damage-4"], extra: { "steel-plate": 1200, "processing-unit": 400, "low-density-structure": 400, "rocket-fuel": 200, "electric-engine-unit": 200, concrete: 1000, pipe: 100 } },
   { wanted: ["rocket-silo"], extra: { "steel-plate": 1200, "processing-unit": 1200, "low-density-structure": 1000, "rocket-fuel": 1000, "electric-engine-unit": 200, concrete: 1000, pipe: 100 } },
@@ -35,8 +35,8 @@ const threes = (name: string, rows: Plan[][]): Stage[] => rows.flatMap((_, i) =>
 
 export const stages: Stage[] = [
   { name: "power", plan: [...water, ...boiler(0, "top"), ...reserve, ...powerLine, ...labPoles] },
-  { name: "radars", plan: radars, after: "production-science-pack" },
   { name: "two labs", plan: labs.slice(0, 2) },
+  { name: "radars", plan: radars, after: "production-science-pack" },
   { name: "nests to the north", after: "gun-turret", nests: [{ x: 40, y: -160 }, { x: -80, y: -200 }, { x: 160, y: -120 }], kit: { "gun-turret": 10, "firearm-magazine": 150 } },
   { name: "power turrets", after: "electric-mining-drill", plan: powerTurrets },
   { name: "coal by hand", plan: [...coalLine, ...coalChest] },

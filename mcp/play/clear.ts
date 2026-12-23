@@ -1,4 +1,4 @@
-import { at, clock, Died, far, type Entity, type Player, type Point } from "./player.ts";
+import { at, clock, Died, far, TimeUp, type Entity, type Player, type Point } from "./player.ts";
 
 /** Where turrets carried to nests were set down: only these are taken up again, never those that guard the factory. */
 const carried = new Set<string>();
@@ -26,7 +26,7 @@ export async function clearNest(p: Player, cx: number, cy: number, radius: numbe
 async function creep(p: Player, cx: number, cy: number, radius: number): Promise<boolean> {
   const enemies = async (near: Point, r: number, type: string[]) => Object.values((await p.op<{ entities: Record<string, Found> }>("find", { near, radius: r, force: "enemy", limit: 200, type })).entities);
   const mine = async (): Promise<Entity[]> => (await p.survey()).filter((e) => e.name === "gun-turret" && carried.has(at(e)) && far(e, p.position) < 40);
-  const quietly = <T>(what: Promise<T>) => what.catch((error: Error) => { if (error instanceof Died) { throw error; } last = error.message; return undefined; });
+  const quietly = <T>(what: Promise<T>) => what.catch((error: Error) => { if (error instanceof Died || error instanceof TimeUp) { throw error; } last = error.message; return undefined; });
   let last = "";
 
   /** Sets turrets down across the way to a target until count stand there. */
@@ -59,13 +59,21 @@ async function creep(p: Player, cx: number, cy: number, radius: number): Promise
     const structures = await enemies(area, radius, ["unit-spawner", "turret"]);
     const units = await enemies(area, radius + 15, ["unit"]);
     if (structures.length === 0) {
+      // Nothing is known of ground that is not on the map: it has to be seen first.
+      const { rows } = await p.op<{ rows: Record<string, string> }>("terrain", { area: { left_top: area, right_bottom: { x: cx + 1, y: cy + 1 } } });
+      if (Object.values(rows)[0]!.startsWith("?") && far(p.position, area) > 60) {
+        await p.go({ x: cx + ((p.position.x - cx) * 50) / far(p.position, area), y: cy + ((p.position.y - cy) * 50) / far(p.position, area) }, 9);
+        continue;
+      }
       cleared = true;
       break;
     }
     if ((await p.have("firearm-magazine")) < 30) {
       console.log("out of magazines: back with the turrets that stand near");
       await takeUp(await mine());
-      await p.go({ x: p.position.x * 0.4, y: p.position.y * 0.4 }, 5);
+      // Straight away from the nest, out of what it sends after one that stands near.
+      const off = Math.max(1, far(p.position, area));
+      await quietly(p.go({ x: p.position.x + ((p.position.x - cx) * 60) / off, y: p.position.y + ((p.position.y - cy) * 60) / off }, 8));
       break;
     }
     const targets = [...structures, ...units].sort((a, b) => far(a.position, p.position) - far(b.position, p.position));

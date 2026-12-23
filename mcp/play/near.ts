@@ -1,9 +1,9 @@
-import { at, clock, Player } from "./player.ts";
+import { at, clock, Player, type Items } from "./player.ts";
 
 /** What enemies are near the character and near a place: node play/near.ts [x y radius] */
 const p = new Player();
-await p.begin(1);
-const s = await p.check();
+await p.lookOn();
+const s = await p.op<{ tick: number; health: number; inventory: Items }>("state");
 const [x, y, r] = process.argv.slice(2).map(Number) as [number, number, number];
 const near = x === undefined ? p.position : { x, y };
 const { count, entities } = await p.op<{ count: number; entities: Record<string, { name: string; position: { x: number; y: number } }> }>("find", { near, radius: r ?? 60, force: "enemy", limit: 500 });

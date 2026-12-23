@@ -1,11 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { near, neededFor, path, recipes, researchable, technologies } from "../play/factory.ts";
+import { near, neededFor, path, recipes, researchable, technologies, waitsFor } from "../play/factory.ts";
+import { outpost } from "../play/outpost.ts";
 import { research, stages } from "../play/stages.ts";
 
 test("a stage knows the technologies its machines and recipes wait for", () => {
   const needs = neededFor([{ name: "electric-mining-drill", x: 0, y: 0 }, { name: "assembling-machine-1", x: 5, y: 0, recipe: "piercing-rounds-magazine" }]);
   assert.deepEqual([...needs].sort(), ["automation", "electric-mining-drill", "military-2"]);
+});
+
+test("power and the first labs wait for no technology: without them none is ever researched", () => {
+  const needs = waitsFor(stages);
+  for (const name of ["power", "two labs"]) {
+    assert.deepEqual([...needs.get(stages.find((s) => s.name === name)!)!], [], name);
+  }
+});
+
+test("the outpost's poles are researched before the science that sends trips there", () => {
+  const order = path(research.flatMap((g) => g.wanted), new Set());
+  assert.ok(neededFor(outpost).has("electric-energy-distribution-1"));
+  assert.ok(order.indexOf("electric-energy-distribution-1") < order.indexOf("production-science-pack"));
 });
 
 test("a queue leaves out what waits for a technology that is not in it", () => {

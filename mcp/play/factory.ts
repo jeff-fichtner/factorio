@@ -14,6 +14,18 @@ export function neededFor(plan: Plan[]): Set<string> {
   const names = plan.flatMap((e) => [e.name, ...(e.recipe === undefined ? [] : [recipeFor(e.recipe)])]);
   return new Set(names.map((n) => DATA.unlocks[n]).filter((t) => t !== undefined));
 }
+const FROM_THE_START = new Set(["steam-power", "electronics", "automation-science-pack"]);
+/** What each stage waits for. One whose parts need no technology waits for what the one before it does, so that none is built out of its turn. */
+export function waitsFor<S extends { plan?: Plan[]; after?: string }>(stages: S[]): Map<S, Set<string>> {
+  const needs = new Map<S, Set<string>>();
+  let before = new Set<string>();
+  for (const s of stages) {
+    const own = new Set([...neededFor(s.plan ?? []), ...(s.after === undefined ? [] : [s.after])].filter((t) => !FROM_THE_START.has(t)));
+    before = own.size === 0 ? before : own;
+    needs.set(s, before);
+  }
+  return needs;
+}
 export const stackOf = (item: string) => DATA.stack[item] ?? 50;
 
 /** What no hand can make: its recipe takes a fluid, or it comes out of a furnace. */
@@ -505,14 +517,15 @@ export class Factory {
     if (idle.length === 0) {
       return;
     }
-    const stored = this.stock({})["iron-ore"] ?? 0;
-    if (stored >= count) {
-      await this.fetch({ "iron-ore": Math.min(stored, 50 * idle.length) });
-      count = await this.p.have("iron-ore");
-    } else {
-      console.log(`  ${clock(this.tick)} digs ${count} iron ore by hand`);
+    // Only what can be fetched counts: ore that lies in a furnace stays there.
+    await this.fetch({ "iron-ore": 50 * idle.length });
+    const held = await this.p.have("iron-ore");
+    if (held < count) {
+      console.log(`  ${clock(this.tick)} digs ${count - held} iron ore by hand`);
       await this.p.go({ x: 25, y: 44 }, 6);
-      await this.p.gather("iron-ore", count, 40);
+      await this.p.gather("iron-ore", count - held, 40);
+    } else {
+      count = held;
     }
     const coal = await this.p.have("coal");
     if (coal < 5 * idle.length) {

@@ -1,7 +1,7 @@
 import { clearNest } from "./clear.ts";
-import { near, type Factory } from "./factory.ts";
+import { near, stackOf, type Factory } from "./factory.ts";
 import { safeWay } from "./way.ts";
-import { at, clock, far, type Entity, type Items, type Plan, type Player, type Point } from "./player.ts";
+import { at, clock, far, mustGoOn, type Entity, type Items, type Plan, type Player, type Point } from "./player.ts";
 
 /**
  * Iron from the patch 620 tiles north-east, for when the home patch is dug out.
@@ -28,7 +28,7 @@ const row = (n: number): Plan[] => {
   ];
 };
 /** Round the boiler, then north and west of the drills. */
-const guard: Plan[] = [[506, -400], [506, -396], [515, -408], [507, -412], [519, -402], [510, -392], [500, -436], [504, -434], [496, -437], [506, -428], [476, -428], [476, -432], [476, -424], [480, -436], [484, -436], [476, -420], [488, -436], [476, -416]].map(([x, y]) => ({ name: "gun-turret", x: x!, y: y! }));
+export const guard: Plan[] = [[506, -400], [506, -396], [515, -408], [507, -412], [519, -402], [510, -392], [500, -436], [504, -434], [496, -437], [506, -428], [476, -428], [476, -432], [476, -424], [480, -436], [484, -436], [476, -420], [488, -436], [476, -416]].map(([x, y]) => ({ name: "gun-turret", x: x!, y: y! }));
 const ROWS = 8;
 export const outpost: Plan[] = [...power, ...Array.from({ length: ROWS }, (_, n) => row(n)).flat()];
 
@@ -40,26 +40,31 @@ const LOAD = 5500;
 /** The least that is taken along for its fires. */
 const COAL = 300;
 
-/** What stands idle at home, taken up for the new place, and what the stores give. */
+/** What the stores give, ready or as makings, and the drills whose ore at home is spent. What works at home, and what guards it, stays. */
 async function pack(p: Player, f: Factory): Promise<void> {
   await f.look();
   const want: Items = { "electric-mining-drill": 16, "offshore-pump": 1, inserter: 16, "iron-chest": 9, "medium-electric-pole": 11, "gun-turret": 8 };
-  for (const [name, n] of Object.entries(want)) {
-    const idle = [...p.standing.values()].filter((e) => e.name === name && !here(e) && (name !== "iron-chest" || Object.keys(e.holds ?? {}).length === 0));
-    for (const e of idle.sort((a, b) => far(a, p.position) - far(b, p.position))) {
-      if ((await p.have(name)) >= n) {
-        break;
-      }
-      await p.take(e);
-      await p.mineEntity(e);
+  const drill = "electric-mining-drill";
+  for (const e of [...p.standing.values()].filter((e) => e.name === drill && !here(e) && e.status === "no_minable_resources").sort((a, b) => far(a, p.position) - far(b, p.position))) {
+    if ((await p.have(drill)) >= want[drill]!) {
+      break;
     }
+    await p.mineEntity(e);
   }
-  const lacking = await f.fetch({ coal: 1400, "steel-plate": 120, "stone-brick": 170, stone: 20, "copper-plate": 200, "electronic-circuit": 60, pipe: 30, "firearm-magazine": 100, "burner-inserter": 1 });
+  await f.fetch(want);
+  await f.look();
+  const makings = f.bill(want, await p.inventory());
+  const lacking = await f.fetch({ ...makings, coal: 1400, "steel-plate": 120 + (makings["steel-plate"] ?? 0), "stone-brick": 170, stone: 20, "copper-plate": 200 + (makings["copper-plate"] ?? 0), "electronic-circuit": 60 + (makings["electronic-circuit"] ?? 0), pipe: 30, "firearm-magazine": 100, "burner-inserter": 1 });
   console.log(clock(f.tick), "packed, lacking", JSON.stringify(lacking), "| bag", JSON.stringify(await p.inventory()));
 }
 
 async function walk(p: Player, to: Point): Promise<void> {
-  const way = await safeWay(p, p.position, to);
+  const way = await safeWay(p, p.position, to).catch((error: Error) => {
+    mustGoOn(error);
+    // The game's own pathfinder may know a way through what the coarse map calls closed.
+    console.log(" ", error.message);
+    return [to];
+  });
   console.log("  the way", way.map(at).join(" "));
   // On the open way it is faster to walk on than to stop for every biter.
   p.hunting = true;
@@ -145,10 +150,24 @@ async function makeMagazines(p: Player, more: number): Promise<void> {
 
 /** Stays until the bag holds a load of plates, and makes magazines for the guns here and at home meanwhile. */
 async function fill(p: Player): Promise<void> {
+  let most = 0, since = 0;
   for (let round = 0; round < 30; round++) {
     await serve(p);
+    // A pole or a pipe taken down to get through may be what all the drills hang on.
+    await p.settle();
     const { "iron-plate": plates = 0, "firearm-magazine": magazines = 0 } = await p.inventory();
+    since = plates > most ? 0 : since + 1;
+    most = Math.max(most, plates);
+    if (since > 4) {
+      const states: Items = {};
+      for (const e of [...p.standing.values()].filter((e) => here(e) && /drill|furnace|boiler|engine|pump/.test(e.name))) {
+        states[`${e.name} ${e.status}`] = (states[`${e.name} ${e.status}`] ?? 0) + 1;
+      }
+      console.log("  nothing more comes, with", plates, "plates in the bag:", JSON.stringify(states));
+      return;
+    }
     if (magazines < 400 && plates > 100) {
+      most = 0;
       await makeMagazines(p, Math.floor(Math.min(plates, 400) / 4));
     } else if (plates >= LOAD) {
       return;
@@ -162,9 +181,12 @@ async function fill(p: Player): Promise<void> {
     }
   }
 }
-/** Digs ore and smelts it in furnaces that stand here: the first plates. */
-async function byHand(p: Player, count: number): Promise<void> {
+/** Digs ore and smelts it in furnaces that stand here: the first plates. Answers whether there is a furnace for it. */
+async function byHand(p: Player, count: number): Promise<boolean> {
   const furnaces = (await p.survey()).filter((e) => e.name === "steel-furnace" && here(e)).slice(0, 4);
+  if (furnaces.length === 0) {
+    return false;
+  }
   await p.gather("iron-ore", count, 60);
   for (const e of furnaces) {
     await p.put(e, { "iron-ore": Math.floor(count / furnaces.length) });
@@ -174,6 +196,7 @@ async function byHand(p: Player, count: number): Promise<void> {
   for (const e of furnaces) {
     await p.take(e);
   }
+  return true;
 }
 
 /** Builds what is missing, part after part, from the bag, from what the drills here have given, and from ore dug by hand while none works. */
@@ -198,9 +221,10 @@ async function raise(p: Player): Promise<void> {
     }
   };
   await arm();
-  for (const e of p.missing(outpost)) {
+  const add = async (e: Plan) => {
     let lacks = false;
     for (let tries = 0; !lacks && (await p.have(e.name)) === 0; tries++) {
+      const plates = await p.have("iron-plate");
       try {
         await p.craft({ [e.name]: 1 });
       } catch (error) {
@@ -208,45 +232,63 @@ async function raise(p: Player): Promise<void> {
           throw error;
         }
         await serve(p);
-        if ((await p.have("iron-plate")) >= 30 || tries > 12) {
+        if (plates >= 30 || tries > 12) {
           // It is not iron that is short: the rest of the outpost works without this one until the next trip brings what it takes.
           console.log("  left for the next trip:", e.name, at(e));
           lacks = true;
-        } else {
+        } else if ((await p.have("iron-plate")) < 30) {
           const works = standing(p, "electric-mining-drill").some((d) => d.status === "working");
-          await (works ? p.wait(40) : byHand(p, 100));
+          if (works) {
+            await p.wait(40);
+          } else if (!(await byHand(p, 100))) {
+            console.log("  no furnace stands to smelt in: left for the next trip:", e.name, at(e));
+            lacks = true;
+          }
         }
       }
     }
-    if (lacks) {
-      continue;
+    if (lacks || (await p.build(e, e.name === "burner-inserter" ? { coal: 2 } : undefined)) === undefined) {
+      return;
     }
-    await p.build(e, e.name === "burner-inserter" ? { coal: 2 } : undefined);
     if (e.name === "burner-inserter") {
       await serve(p);
     }
     console.log(clock((await p.check()).tick), "built", e.name, at(e));
+  };
+  for (const e of p.missing(outpost)) {
+    await add(e);
+  }
+  await p.settle();
+  // What stood in the way was often the character itself, or a part not yet in its place.
+  for (const e of outpost.filter((e) => p.blocked.delete(at(e)))) {
+    await add(e);
   }
   await arm();
   await serve(p);
 }
 
-/** A load goes at once into empty chests of the spent iron field, which the factory takes plates from: what is in the bag is lost with the next death. */
-export async function store(p: Player): Promise<void> {
+/** A load goes at once into the chests of the spent iron field that have room, the emptiest first, which the factory takes plates from: what is in the bag is lost with the next death. Answers how many plates came. */
+export async function store(p: Player): Promise<number> {
+  const brought = await p.have("iron-plate");
   await p.survey();
-  const empty = [...p.standing.values()].filter((e) => e.name === "iron-chest" && e.x > 10 && e.x < 42 && e.y > 35 && e.y < 72 && Object.keys(e.holds ?? {}).length === 0).sort((a, b) => far(a, p.position) - far(b, p.position));
-  for (const chest of empty) {
+  const slots = (e: Entity) => Object.entries(e.holds ?? {}).reduce((n, [item, count]) => n + Math.ceil(count / stackOf(item)), 0);
+  const roomy = [...p.standing.values()].filter((e) => e.name === "iron-chest" && e.x > 10 && e.x < 42 && e.y > 35 && e.y < 72 && slots(e) < 30).sort((a, b) => slots(a) - slots(b) || far(a, p.position) - far(b, p.position));
+  for (const chest of roomy) {
     const plates = await p.have("iron-plate");
     if (plates < 200) {
-      return;
+      return brought;
     }
     await p.put(chest, { "iron-plate": plates - 100 });
   }
-  console.log("  no empty chest for", await p.have("iron-plate"), "plates");
+  const left = await p.have("iron-plate");
+  if (left >= 200) {
+    console.log("  no chest has room for", left, "plates");
+  }
+  return brought;
 }
 
-/** One trip: what the outpost lacks and coal for its fires out there, a load of plates back. */
-export async function trip(p: Player, f: Factory): Promise<void> {
+/** One trip: what the outpost lacks and coal for its fires out there, a load of plates back. Answers how many plates came home. */
+export async function trip(p: Player, f: Factory): Promise<number> {
   await outfit(p, f);
   const stands = [...p.standing.values()].some((e) => e.name === "electric-mining-drill" && here(e));
   if (stands) {
@@ -262,7 +304,7 @@ export async function trip(p: Player, f: Factory): Promise<void> {
   }
   await walk(p, OUT);
   await finish(p);
-  await store(p);
+  return store(p);
 }
 
 /** Home by the safe way with what is at hand, if a trip was broken off out there: the shortest way leads through nests. */

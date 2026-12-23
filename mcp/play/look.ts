@@ -1,8 +1,8 @@
 import { clock, Player } from "./player.ts";
 
-/** The whole factory in short: node play/look.ts [name part] */
+/** The whole factory in short, read beside whatever plays: node play/look.ts [name part] */
 const p = new Player();
-await p.begin(60);
+await p.lookOn();
 const all = await p.survey();
 const part = process.argv[2] ?? "";
 const s = await p.op<{ tick: number }>("state");

@@ -1,4 +1,5 @@
 import { tour } from "./burners.ts";
+import { near } from "./factory.ts";
 import { at, clock, Player, type Plan } from "./player.ts";
 
 const say = async (p: Player, what: string) => { const s = await p.check(); console.log(clock(s.tick), what, JSON.stringify(s.inventory)); };
@@ -50,6 +51,15 @@ export async function burners(p: Player): Promise<void> {
         }
       }
       if ((held["iron-plate"] ?? 0) >= iron) {
+        break;
+      }
+      // What a razed base left in its chests comes before what the burners make.
+      for (const chest of [...p.standing.values()].filter((e) => e.name === "iron-chest" && near(e) && (e.holds?.["iron-plate"] ?? 0) > 0)) {
+        if ((await p.have("iron-plate")) < iron) {
+          await p.take(chest, { "iron-plate": Math.min(200, chest.holds!["iron-plate"]!) });
+        }
+      }
+      if ((await p.have("iron-plate")) >= iron) {
         break;
       }
       await tour(p);

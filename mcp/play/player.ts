@@ -31,6 +31,15 @@ export function settingsFile(): string {
 }
 
 export class Died extends Error {}
+/** The game time a script was given is used up. */
+export class TimeUp extends Error {}
+
+/** For a catch that tries something else: a death and the end of the time given are never what it is for. */
+export function mustGoOn(error: unknown): void {
+  if (error instanceof Died || error instanceof TimeUp) {
+    throw error;
+  }
+}
 
 export const at = (e: Point) => `${e.x},${e.y}`;
 export const far = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -44,15 +53,17 @@ export class Player {
   /** The data folder of the game played. */
   readonly data: string;
   position: Point = { x: 0, y: 0 };
+  /** The game's time as of the last check. */
+  tick = 0;
   /** What stands, by place, as of the last survey and what was built since. */
   standing = new Map<string, Entity>();
 
-  constructor() {
-    const env = settings();
+  /** env has the settings of the game to play; without it they are read from the file PLAY_SETTINGS names. */
+  constructor(env: Record<string, string> = settings()) {
     const need = (name: string): string => {
       const value = env[name];
       if (value === undefined || value === "") {
-        throw new Error(`${name} is not set in ${settingsFile()}`);
+        throw new Error(`${name} is not set in the settings of the game to play`);
       }
       return value;
     };
@@ -76,11 +87,12 @@ export class Player {
   /** Throws when the character died since the script began, or the script has used up the game time it was given. */
   async check(): Promise<{ tick: number; health: number; inventory: Items; nearest_enemy?: { name: string; position: Point; distance: number } }> {
     const state = await this.op<{ tick: number; deaths: number; health: number; inventory: Items; nearest_enemy?: { name: string; position: Point; distance: number } }>("state");
+    this.tick = state.tick;
     if (state.deaths > this.#deaths) {
       throw new Died(`the character died (${state.deaths} deaths so far)`);
     }
     if (state.tick > this.#until) {
-      throw new Error(`the game time given is up at ${clock(state.tick)}`);
+      throw new TimeUp(`the game time given is up at ${clock(state.tick)}`);
     }
     return state;
   }
@@ -96,7 +108,14 @@ export class Player {
     this.#until = state.tick + minutes * 3600;
     this.usualSpeed = speed;
     await this.speed(speed);
-    this.position = (await this.op<{ position: Point }>("actor")).position;
+    await this.lookOn();
+  }
+
+  /** Where the character is and what stands, for a script that only reads: what another one is doing goes on. */
+  async lookOn(): Promise<void> {
+    const { tick, position } = await this.op<{ tick: number; position: Point }>("state");
+    this.tick = tick;
+    this.position = position;
     await this.survey();
   }
 
@@ -136,7 +155,8 @@ export class Player {
   }
 
   async survey(): Promise<Entity[]> {
-    const { entities } = await this.op<{ entities: Entity[] }>("survey");
+    const { tick, entities } = await this.op<{ tick: number; entities: Entity[] }>("survey");
+    this.tick = tick;
     // A finished rocket and its shadow are things of their own, on the very spot of the silo.
     const list = Object.values(entities).filter((e) => !e.type.startsWith("rocket-silo-rocket"));
     this.standing = new Map(list.map((e) => [at(e), e]));
@@ -180,6 +200,10 @@ export class Player {
       const aside = { x: this.position.x + 5 * Math.cos(angle), y: this.position.y + 5 * Math.sin(angle) };
       const step = await this.op<{ task: number }>("walk_to", { position: aside, straight: true });
       await this.task(step.task, 30);
+      this.position = (await this.op<{ position: Point }>("actor")).position;
+      if (far(this.position, to) <= within) {
+        return;
+      }
     }
     if (mayTakeDown && (await this.escape(to, within))) {
       return;
@@ -214,28 +238,43 @@ export class Player {
 
   /** Walled in by its own buildings, the character picks up the small ones nearest to it until there is a way. */
   async escape(to: Point, within: number): Promise<boolean> {
-    const near = [...this.standing.values()].filter((e) => /inserter|electric-pole|^pipe$|furnace|electric-mining-drill/.test(e.name) && far(e, this.position) < 6)
-      .sort((a, b) => Number(/furnace|drill/.test(a.name)) - Number(/furnace|drill/.test(b.name)) || far(a, this.position) - far(b, this.position)).slice(0, 9);
+    // How far off its edge is: only what stands round the character walls it in.
+    const gap = (e: Entity) => Math.max(Math.abs(e.x - this.position.x) - size(e)[0] / 2, Math.abs(e.y - this.position.y) - size(e)[1] / 2);
+    const large = (e: Entity) => Number(/furnace|drill/.test(e.name));
+    const near = [...this.standing.values()].filter((e) => /inserter|electric-pole|^pipe$|furnace|electric-mining-drill/.test(e.name) && gap(e) < 2.5)
+      .sort((a, b) => large(a) - large(b) || gap(a) - gap(b)).slice(0, 12);
     for (const e of near) {
       const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: e.$handle } });
-      await this.task(task);
+      if ((await this.task(task)).status !== "done") {
+        continue;
+      }
       this.standing.delete(at(e));
       this.owed.push({ name: e.name, x: e.x, y: e.y, direction: e.direction });
       try {
         await this.go(to, within, false);
         return true;
-      } catch {
+      } catch (error) {
         // The next one, then.
+        mustGoOn(error);
       }
     }
     return false;
   }
 
-  /** Puts back what was taken down on the way. */
+  /** Puts back what was taken down on the way. What has been used elsewhere since and cannot be made is left out: a layout that wants it finds it missing. */
   async settle(): Promise<void> {
     while (this.owed.length > 0) {
       const plan = this.owed.shift()!;
-      if (this.standing.get(at(plan))?.name !== plan.name) {
+      if (this.standing.get(at(plan))?.name === plan.name) {
+        continue;
+      }
+      if ((await this.have(plan.name)) === 0) {
+        await this.craft({ [plan.name]: 1 }).catch((error: Error) => {
+          mustGoOn(error);
+          console.log(`  not put back: ${plan.name} ${at(plan)}: ${error.message}`);
+        });
+      }
+      if ((await this.have(plan.name)) > 0) {
         await this.build(plan);
       }
     }
@@ -268,11 +307,18 @@ export class Player {
         await this.go(source.position, source.within);
         const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: source.$handle }, ...(source.resource ? { count: want - held } : {}) });
         const state = await this.task(task, source.resource ? 1800 : 60);
+        if (/no room in the inventory/.test(JSON.stringify(state.detail))) {
+          throw new Full(`the bag has no room for ${item}`);
+        }
         if (state.status !== "done") {
           problems.push(JSON.stringify(state));
           skip.push(source.key);
         }
       } catch (error) {
+        mustGoOn(error);
+        if (error instanceof Full) {
+          throw error;
+        }
         problems.push((error as Error).message);
         skip.push(source.key);
       }
@@ -304,8 +350,11 @@ export class Player {
     }
   }
 
-  /** Places where nothing is built: no ore left under a drill, or something in the way that cannot be moved. */
+  /** Places where no drill is built any more: no ore is left there. */
   readonly barren = new Set<string>();
+
+  /** Places where something stood in the way that could not be moved, by the game's time from which they are tried again. */
+  readonly blocked = new Map<string, number>();
 
   /** Lets game time pass, fast. Answers what ended it. */
   async wait(seconds: number, until?: Record<string, unknown>, speed = 1000): Promise<Task> {
@@ -374,12 +423,13 @@ export class Player {
         if (!/blocked or out of reach/.test((still as Error).message)) {
           throw still;
         }
-        // Left out for as long as this script runs, rather than tried for ever.
+        // Left out for a while, rather than tried on every round: a biter goes, a building in the way is taken down.
         console.log(`  ${(still as Error).message}: left out`);
-        this.barren.add(at(plan));
+        this.blocked.set(at(plan), this.tick + 10 * 3600);
         return undefined;
       }
     }
+    this.blocked.delete(at(plan));
     const entity: Entity = { ...built, x: built.position.x, y: built.position.y };
     // An assembler stands north until its recipe gives it a pipe to turn.
     for (let turns = 0; plan.recipe !== undefined && plan.direction !== undefined && entity.direction !== plan.direction && turns < 4; turns++) {
@@ -422,8 +472,9 @@ export class Player {
       try {
         await this.go({ x: from.x + dx, y: from.y + dy }, 1.5);
         return;
-      } catch {
+      } catch (error) {
         // Another side may be open.
+        mustGoOn(error);
       }
     }
     throw new Error(`no way off ${at(from)}`);
@@ -449,7 +500,10 @@ export class Player {
     for (const e of absent) {
       cost[e.name] = (cost[e.name] ?? 0) + 1;
     }
-    await this.craft(cost).catch((error: Error) => console.log(" ", error.message));
+    await this.craft(cost).catch((error: Error) => {
+      mustGoOn(error);
+      console.log(" ", error.message);
+    });
     const held = await this.inventory();
     for (const e of absent) {
       if ((held[e.name] ?? 0) > 0) {
@@ -478,7 +532,7 @@ export class Player {
     const places = new Map(now.map((p) => [at(p), p]));
     return [...places.values()].filter((p) => {
       const there = this.standing.get(at(p));
-      return !this.barren.has(at(p)) && (there === undefined || (there.name !== p.name && BETTER[p.name] !== there.name) || p.change === true && there.recipe !== p.recipe);
+      return !this.barren.has(at(p)) && (this.blocked.get(at(p)) ?? 0) <= this.tick && (there === undefined || (there.name !== p.name && BETTER[p.name] !== there.name) || p.change === true && there.recipe !== p.recipe);
     });
   }
 
@@ -512,10 +566,16 @@ export class Player {
   async mineEntity(entity: Entity): Promise<void> {
     await this.go(entity, 8.5);
     const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: entity.$handle } });
-    await this.task(task);
+    const end = await this.task(task);
+    if (end.status !== "done") {
+      throw new GameError(`could not take down ${entity.name} at ${at(entity)}: ${JSON.stringify(end.detail)}`);
+    }
     this.standing.delete(at(entity));
   }
 }
+
+/** The character can carry no more of what it gathers. */
+export class Full extends Error {}
 
 /** What does the work of a thing as well: it is not taken down for it. */
 const BETTER: Record<string, string> = { "stone-furnace": "steel-furnace", "assembling-machine-1": "assembling-machine-2", "small-electric-pole": "medium-electric-pole" };

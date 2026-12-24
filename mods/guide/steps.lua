@@ -924,7 +924,7 @@ return function(play, book)
       end
     end
     local magazines = empty > 0 and step("load", "gun-turret", {
-      title = { "", "Load ", whole(empty), " empty ", name("gun-turret") }, detail = { "", whole(rules.magazines), " magazines each. An empty turret is lost, and what stands behind it." },
+      title = { "", "Put magazines in ", whole(empty), " × ", name("gun-turret") }, detail = { "", whole(rules.magazines), " each. An empty turret is lost, and what stands behind it." },
       needs = { { "firearm-magazine", empty * rules.magazines } }, at = empty_at, place = "One of them",
     })
     if #facts.losses > 0 then

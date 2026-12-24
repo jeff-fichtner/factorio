@@ -129,7 +129,7 @@ describe("what it says in a situation", () => {
 
   it("asks for magazines where turrets of the factory are empty, not for one left far away", async () => {
     const tasks = await judge(sound({ turrets: [{ x: 60, y: 0, loaded: false }, { x: 900, y: 0, loaded: false }] }));
-    assert.equal(titles(tasks.filter((t) => t.kind === "safety"))[0], "Load 1 empty gun turret");
+    assert.equal(titles(tasks.filter((t) => t.kind === "safety"))[0], "Put magazines in 1 × gun turret");
   });
 
   it("warns of a patch that will not last to the rocket, once blue science is there, and sends him looking when none is known", async () => {
@@ -253,5 +253,40 @@ describe("the panel", () => {
     assert.equal(seen.on_map, true, "a click on where it is shows the place on the map");
     assert.deepEqual(seen.titles.map(plain), ["Research automation", "Build 2 × lab", "Craft 10 × automation science pack by hand"]);
     assert.deepEqual([seen.hidden, seen.back], [true, true]);
+  });
+});
+
+describe("the game itself", () => {
+  /** What the world holds after 3,000 ticks of the save, played with the given mods. */
+  async function world(name: string, mods: string[]): Promise<unknown> {
+    const { data, config } = prepare(name, mods);
+    const mod = join(data, "mods", "sum-eye");
+    mkdirSync(mod, { recursive: true });
+    writeFileSync(join(mod, "info.json"), JSON.stringify({ name: "sum-eye", version: "0.0.1", title: "eye", author: "test", factorio_version: "2.1", dependencies: ["base"] }));
+    writeFileSync(join(mod, "control.lua"), `
+      local left = 3000
+      script.on_event(defines.events.on_tick, function()
+        left = left - 1
+        if left ~= 0 then return end
+        local s, f, things = game.surfaces.nauvis, game.forces.player, {}
+        for _, one in pairs(s.find_entities_filtered{ force = { "player", "enemy" } }) do
+          local at = one.name .. " " .. one.position.x .. " " .. one.position.y
+          things[#things + 1] = at .. " " .. tostring(one.health) .. " " .. tostring(one.status) .. " " .. tostring(one.energy)
+        end
+        table.sort(things)
+        helpers.write_file("world.json", helpers.table_to_json({ things = things, made = f.get_item_production_statistics(s).input_counts, used = f.get_item_production_statistics(s).output_counts,
+          charted = (function() local n = 0 for c in s.get_chunks() do if f.is_chunk_charted(s, c) then n = n + 1 end end return n end)(), evolution = game.forces.enemy.get_evolution_factor(s) }))
+      end)`);
+    const list = join(data, "mods", "mod-list.json");
+    writeFileSync(list, JSON.stringify({ mods: [...JSON.parse(readFileSync(list, "utf8")).mods, { name: "sum-eye", enabled: true }] }));
+    cpSync(SAVE, join(data, "world.zip"));
+    await run(["--config", config, "--benchmark", join(data, "world.zip"), "--benchmark-ticks", "3100", "--benchmark-runs", "1"]);
+    return JSON.parse(readFileSync(join(data, "script-output", "world.json"), "utf8"));
+  }
+
+  it("goes on exactly as it does without the guide", async () => {
+    const [without, beside] = await Promise.all([world("guide-without", []), world("guide-beside", ["guide"])]);
+    assert.ok((without as { things: string[] }).things.length > 50);
+    assert.deepEqual(beside, without);
   });
 });

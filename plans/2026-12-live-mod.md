@@ -321,10 +321,12 @@ on the clock. One rocket launched, 19 deaths, nothing refused, no save loaded, n
 
 What was not clean about it:
 - **The scripts were mended twice while the game ran.** At 19h42: they shared 13 purple packs evenly among 16 labs, which rounds down to none for each. At 23h14: the refineries stood full of gas that nothing used any more, so
-  no light oil came for rocket fuel; the plastic plants now make solid fuel of it once the silo stands. Neither used anything about the map.
+  no light oil came for rocket fuel; the plastic plants were set to make solid fuel of it. Neither used anything about the map.
 - **The script was started again nine times**: once when the PC ran short of memory and it was stopped in the middle of a fight at about 14h50, once because the character died
   in that fight as it came back, five times by its own watch over standing still, twice for the mending. The game all but stands still while nobody asks it anything.
 - Every second boiler's engines had no wire until a later boiler brought a pole, the last of them until 11h23, so power was short until then. Mended for later games, not for this one.
+- **Walking knew more than the map.** The character is led by the game's pathfinder, which goes round water and cliffs that are not charted yet, on the walk round for oil above all.
+  The review after the run found more ways to read under the fog (`fit_build`, `route`, `mine` by place, handles, groups of biters). The scripts use none of them; Live Link 0.5.1 closes them. Walking stays as it is.
 
 What a fourth run would gain: some three hours at the silo's research and three at the rocket fuel, both mended; more turrets on the side of a new nest, as all 19 deaths but the first came after medium biters did.
 
@@ -426,4 +428,4 @@ The throwaway reader and drive-test mods and the test client are in `out/`, not 
 - 2026-12-23: step 7: the review of both runs' scripts and tools. The outpost has tests, played in a game of its own. Live Link 0.4.0: a run
   notices when the mod's files change under it, `terrain` adds up only ore that is on the map, and a full bag ends mining and gathering.
 - 2026-12-24: step 7 done: the third run, on a map drawn at random, launched a rocket at 24h09. `play/` finds its own places on any map, scouts for oil and iron, and opens an
-  outpost that makes steel. Live Link 0.5.0: in a fair run reading is held to the map. The server for the AI's own game is registered as `factorio-ai`.
+  outpost that makes steel. Live Link 0.5.0, then 0.5.1: in a fair run reading is held to the map. The server for the AI's own game is registered as `factorio-ai`.

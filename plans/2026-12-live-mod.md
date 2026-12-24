@@ -114,9 +114,10 @@ unmodified. Nothing was put back. A window is refused by default since. What was
   linking their account; not tried.
 
 ## Step 7: a whole fair game, to the rocket
-Two runs, each under the fair rules from its first tick, on seed 1014 with default map settings and difficulty, biters on.
+**Done: the third run launched a rocket at 24h09**, on a map drawn at random that nobody had looked at.
+Two runs came before it, each under the fair rules from its first tick, on seed 1014 with default map settings and difficulty, biters on.
 **The second counts as a practice run, not a fair one** (Jeff, 2026-12-23): its plan was built on a practice game that had listed the whole map
-around the start. A fair game to the rocket is still to be played. `fair` in `library/records.jsonl` says only that the rules were on.
+around the start. `fair` in `library/records.jsonl` says only that the rules were on.
 
 ### The first run: stopped at 28h06, no rocket
 Branch `factorio-rocket`. Played by `mcp/play/`, headless, in `out/run` (not in git), on port 34377. The run is called
@@ -293,6 +294,40 @@ seeds one had a well there, and the nearest field of three or more was 300 to 49
 How the points of the list above are met: 1. `find`, `get` and `call` are held to the map while the run is fair. 2. Practice games on other seeds, counted in the pull
 request. 3. to 6. are stages. 7. Every save goes to the main checkout's `out/runs/rocket-3/` as it is made.
 
+### The third run: the rocket at 24h09
+Started on 2026-12-24 at 02:02 as "rocket-3" on seed 2323391180, drawn at random, with default settings, biters on, fair; ended at 02:44, after 42 minutes
+on the clock. One rocket launched, 19 deaths, nothing refused, no save loaded, no `lua`. Its record is in `library/records.jsonl`; saves, logs, the site and the Steam checksums
+(the same before and after) are in `out/runs/rocket-3/` of the main checkout. There are no pictures of it: it was played without a window.
+
+| Game time | What |
+|---|---|
+| 0h13 | Steam power; two labs 0h15 |
+| 0h22 | The first eight turrets; the three nearest nests cleared 0h40 to 0h45 |
+| 0h56 | The coal belt and the second boiler |
+| 1h19 | Magazines by machine; a walk round at 330 tiles, which showed six wells 436 tiles off |
+| 1h47 to 2h14 | Red and green science by machine, eight labs |
+| 2h50 | Four radars |
+| 3h42 | First death, at a nest on the way to the oil |
+| 4h06 | Wells and 79 parts of pipeline; the next iron on the map, 529 tiles off |
+| 5h03 | Blue science; sixteen labs 5h09 |
+| 7h02 | The outpost: seven trips by 13h42 brought 5,500 to 10,650 plates' worth each |
+| 7h00 to 9h17 | Purple and yellow science |
+| 9h29, 10h08 | Rocket fuel, concrete |
+| 14h24 | The silo's research at 35% |
+| 16h48 to 19h42 | That research stands at 99% (see below); six deaths at nests meanwhile |
+| 20h03 | The silo, and 61 rocket parts by 20h19 |
+| 20h33 to 23h23 | Eight parts in three hours: rocket fuel is out, and biters from the west took the poles the silo hung on |
+| 24h08 | 100 parts, launch |
+
+What was not clean about it:
+- **The scripts were mended twice while the game ran.** At 19h42: they shared 13 purple packs evenly among 16 labs, which rounds down to none for each. At 23h14: the refineries stood full of gas that nothing used any more, so
+  no light oil came for rocket fuel; the plastic plants now make solid fuel of it once the silo stands. Neither used anything about the map.
+- **The script was started again nine times**: once when the PC ran short of memory and it was stopped in the middle of a fight at about 14h50, once because the character died
+  in that fight as it came back, five times by its own watch over standing still, twice for the mending. The game all but stands still while nobody asks it anything.
+- Every second boiler's engines had no wire until a later boiler brought a pole, the last of them until 11h23, so power was short until then. Mended for later games, not for this one.
+
+What a fourth run would gain: some three hours at the silo's research and three at the rocket fuel, both mended; more turrets on the side of a new nest, as all 19 deaths but the first came after medium biters did.
+
 ## The guide, once built on top
 Decided by Jeff on 2026-12-21: a guide follows science, then safety, then the rocket.
 1. Science: keep the current research supplied; each step is what to set up so its packs get made.
@@ -390,3 +425,5 @@ The throwaway reader and drive-test mods and the test client are in `out/`, not 
   `play/` can go back to an outpost for plates; `walk_to` has `straight`.
 - 2026-12-23: step 7: the review of both runs' scripts and tools. The outpost has tests, played in a game of its own. Live Link 0.4.0: a run
   notices when the mod's files change under it, `terrain` adds up only ore that is on the map, and a full bag ends mining and gathering.
+- 2026-12-24: step 7 done: the third run, on a map drawn at random, launched a rocket at 24h09. `play/` finds its own places on any map, scouts for oil and iron, and opens an
+  outpost that makes steel. Live Link 0.5.0: in a fair run reading is held to the map. The server for the AI's own game is registered as `factorio-ai`.

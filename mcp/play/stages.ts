@@ -137,6 +137,7 @@ export function stagesOf(parts: Record<string, Plan[]>, posts: Plan[][]): Stage[
   build("boiler 8");
   build("boiler 9");
   build("silo");
+  build("fuel from gas");
   const left = Object.keys(parts).filter((n) => !used.has(n));
   if (left.length > 0) {
     throw new Error(`no stage builds ${left.join(", ")}`);

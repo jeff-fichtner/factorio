@@ -79,6 +79,31 @@ const fits = (e: Entity): number => {
   return FITTED.includes(e.name === "lab" ? "lab" : e.name === "rocket-silo" ? "rocket-part" : e.recipe ?? "") ? slots : 0;
 };
 
+/** Shares what there is among those that ask for it, each by how much it asks; what is over after that goes out one by one, so that few packs among many labs still reach some. */
+export function shareOut(asked: Items[], there: Items): Items[] {
+  const demand: Items = {};
+  asked.forEach((items) => add(demand, items));
+  const out: Items[] = asked.map(() => ({}));
+  for (const [item, n] of Object.entries(demand)) {
+    let left = Math.min(n, Math.floor(there[item] ?? 0));
+    const share = left / n;
+    asked.forEach((items, i) => {
+      const part = Math.floor((items[item] ?? 0) * share);
+      if (part > 0) {
+        out[i]![item] = part;
+        left -= part;
+      }
+    });
+    for (let i = 0; i < asked.length && left > 0; i++) {
+      if ((asked[i]![item] ?? 0) > (out[i]![item] ?? 0)) {
+        out[i]![item] = (out[i]![item] ?? 0) + 1;
+        left--;
+      }
+    }
+  }
+  return out;
+}
+
 export class Factory {
   readonly p: Player;
   /** Seconds of work a machine is given at a visit. */
@@ -571,15 +596,15 @@ export class Factory {
     const demand: Items = {};
     needs.forEach((n) => add(demand, n.items));
     const short: Items = {};
-    const share: Items = {};
+    const there: Items = {};
     for (const [item, n] of Object.entries(demand)) {
-      const there = (free[item] ?? 0) + (sources.get(item) ?? []).reduce((sum, e) => sum + (e.holds?.[item] ?? 0), 0);
-      share[item] = Math.min(1, there / n);
-      if (there < n) {
-        short[item] = Math.ceil(n - there);
+      there[item] = (free[item] ?? 0) + (sources.get(item) ?? []).reduce((sum, e) => sum + (e.holds?.[item] ?? 0), 0);
+      if (there[item] < n) {
+        short[item] = Math.ceil(n - there[item]);
       }
     }
-    const todo = needs.map((n) => ({ entity: n.entity, items: Object.fromEntries(Object.entries(n.items).map(([i, c]) => [i, Math.floor(c * share[i]!)]).filter(([, c]) => (c as number) > 0)) as Items })).filter((n) => Object.keys(n.items).length > 0);
+    const shares = shareOut(needs.map((n) => n.items), there);
+    const todo = needs.map((n, i) => ({ entity: n.entity, items: shares[i]! })).filter((n) => Object.keys(n.items).length > 0);
     let delivered = 0;
     const room = Math.max(20, 72 - Object.keys(this.keep).reduce((n, i) => n + Math.ceil((held[i] ?? 0) / stackOf(i)), 0));
     while (todo.length > 0) {

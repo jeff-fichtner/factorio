@@ -7,7 +7,7 @@ import { withoutPower } from "../play/power.ts";
 import { MAPS, sited } from "./maps.ts";
 
 /** Stages that put something in the place of what stands. */
-const INSTEAD = /^(second recipe|faster .*|.* again \d+)$/;
+const INSTEAD = /^(second recipe|fuel from gas|faster .*|.* again \d+)$/;
 
 for (const seed of MAPS) {
   describe(`the site on map ${seed}`, () => {
@@ -40,7 +40,7 @@ for (const seed of MAPS) {
     });
 
     it("lets what takes over a spent row of drills stand free, with power", () => {
-      const later = site.stages.filter((s) => !/^(second recipe|faster .*)$/.test(s.name)).flatMap((s) => s.plan ?? []).filter((e) => e.row === undefined);
+      const later = site.stages.filter((s) => !/^(second recipe|fuel from gas|faster .*)$/.test(s.name)).flatMap((s) => s.plan ?? []).filter((e) => e.row === undefined);
       assert.ok(later.some((e) => e.after !== undefined));
       mustNotOverlap(later);
       assert.deepEqual(withoutPower(later), []);

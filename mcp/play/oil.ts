@@ -78,6 +78,11 @@ export const oilLines: Plan[] = [
 ];
 
 export const plastics: Plan[] = plastic.flatMap((x) => cell(x, UPPER, "chemical-plant", "plastic-bar", S));
+/**
+ * What the plastic plants make once the rocket is all that is left: nothing else takes the gas by then, and refineries full of it stop, which ends
+ * the light oil that rocket fuel is made of.
+ */
+export const gasFuel: Plan[] = plastic.map((x): Plan => ({ name: "chemical-plant", x, y: UPPER, direction: S, recipe: "solid-fuel-from-petroleum-gas", change: true }));
 export const sulfurCell: Plan[] = cell(sulfur, UPPER, "chemical-plant", "sulfur", S, "out");
 export const acidCell: Plan[] = [
   ...cell(acid, MIDDLE, "chemical-plant", "sulfuric-acid", S, "in"),

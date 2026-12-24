@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { neededFor, path, recipes, researchable, technologies, waitsFor } from "../play/factory.ts";
+import { neededFor, path, recipes, researchable, shareOut, technologies, waitsFor } from "../play/factory.ts";
 import { isHome } from "../play/site.ts";
 import { research } from "../play/stages.ts";
 import { sited } from "./maps.ts";
@@ -54,4 +54,13 @@ test("what stands at the wells is the factory's, what stands at an outpost or wa
   assert.equal(isHome(site, { x: (wells!.left + wells!.right) / 2, y: (wells!.top + wells!.bottom) / 2 }), true);
   assert.equal(isHome(site, outpost!.middle), false);
   assert.equal(isHome(site, { x: home.left - 60, y: home.top }), false);
+});
+
+test("what there is goes to those that ask by how much they ask, and none of it stays behind while one still wants it", () => {
+  const labs = Array.from({ length: 16 }, () => ({ pack: 1 }));
+  const few = shareOut(labs, { pack: 13 });
+  assert.equal(few.reduce((n, items) => n + (items.pack ?? 0), 0), 13);
+  assert.ok(few.every((items) => (items.pack ?? 0) <= 1));
+  assert.deepEqual(shareOut([{ plate: 10 }, { plate: 30 }, { coal: 5 }], { plate: 21, coal: 50 }), [{ plate: 6 }, { plate: 15 }, { coal: 5 }]);
+  assert.deepEqual(shareOut([{ plate: 10 }], {}), [{}]);
 });

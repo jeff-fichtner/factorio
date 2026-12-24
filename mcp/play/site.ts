@@ -337,6 +337,7 @@ export function planSite(ground: Ground, { spawn, nests, dry = new Set() }: Look
     put("crackers", oil.crackers);
     put("oil lines", oil.oilLines);
     put("second recipe", oil.secondRecipe);
+    put("fuel from gas", oil.gasFuel);
     put("processing units", [...oil.processingUnits, ...oil.batteries, ...oil.electricMotors]);
     put("rocket fuel", [...oil.solidFuel, ...oil.rocketFuels]);
     put("concrete", oil.concreteCell);

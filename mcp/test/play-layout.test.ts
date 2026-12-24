@@ -13,7 +13,7 @@ for (const seed of MAPS) {
   describe(`the site on map ${seed}`, () => {
     const { site, wide } = sited(seed);
     const all = site.stages.filter((s) => !INSTEAD.test(s.name)).flatMap((s) => s.plan ?? []);
-    const outpost = [...site.outpost!.line, ...site.outpost!.rows.flat(), ...site.outpost!.guard];
+    const outpost = [...site.outpost!.line, ...site.outpost!.rows.flat(), ...site.outpost!.steel, ...site.outpost!.guard];
 
     it("has no two parts on one tile, but for those that take another's place", () => {
       mustNotOverlap([...all, ...outpost]);
@@ -35,6 +35,8 @@ for (const seed of MAPS) {
       }
       assert.deepEqual([...dark], []);
       assert.deepEqual(withoutPower([...all, ...outpost]), []);
+      const { line, rows } = site.outpost!;
+      assert.deepEqual(withoutPower([...all, ...line, ...rows.flat()]), [], "the rows of the outpost, before its steel");
     });
 
     it("lets what takes over a spent row of drills stand free, with power", () => {

@@ -16,7 +16,7 @@ export const research: { wanted: string[]; extra?: Items }[] = [
   { wanted: ["military-science-pack", "physical-projectile-damage-2", "weapon-shooting-speed-2"], extra: { "steel-plate": 400 } },
   { wanted: ["plastics", "sulfur-processing", "chemical-science-pack"], extra: { "steel-plate": 400 } },
   { wanted: ["mining-productivity-1", "productivity-module", "physical-projectile-damage-3", "weapon-shooting-speed-3", "research-speed-1"], extra: { "steel-plate": 400 } },
-  { wanted: ["advanced-oil-processing", "lubricant", "low-density-structure", "mining-productivity-2"], extra: { "steel-plate": 400 } },
+  { wanted: ["advanced-oil-processing", "lubricant", "low-density-structure"], extra: { "steel-plate": 400 } },
   { wanted: ["railway", "advanced-material-processing-2", "production-science-pack", "utility-science-pack", "research-speed-2"], extra: { "steel-plate": 400 } },
   { wanted: ["rocket-fuel", "concrete", "physical-projectile-damage-4"], extra: { "steel-plate": 1200, "processing-unit": 400, "low-density-structure": 400, "rocket-fuel": 200, "electric-engine-unit": 200, concrete: 1000, pipe: 100 } },
   { wanted: ["rocket-silo"], extra: { "steel-plate": 1200, "processing-unit": 1200, "low-density-structure": 1000, "rocket-fuel": 1000, "electric-engine-unit": 200, concrete: 1000, pipe: 100 } },

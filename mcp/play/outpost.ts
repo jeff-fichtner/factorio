@@ -7,8 +7,11 @@ import { safeWay } from "./way.ts";
 
 /** Trips to a field further off, for when those at home are dug out: smelters on a line of poles from home, and what the character carries. */
 
-/** Plates for one way home. */
+/** Plates and steel for one way home. */
 const LOAD = 5500;
+
+/** Plates a chest that feeds a steel furnace is filled up to: what the furnace takes in the time until the next trip. */
+const FEED = 1600;
 
 /** Coal a furnace is given for the time until the next trip. */
 const FUEL = 40;
@@ -59,7 +62,10 @@ async function outfit(p: Player, f: Factory): Promise<void> {
 }
 
 /** The parts of an outpost in the order they are built: the line that brings its power, its guns with the first rows, then row after row. */
-const parts = (o: Outpost): Plan[] => [...o.line, ...o.rows.slice(0, 2).flat(), ...o.guard, ...o.rows.slice(2).flat()];
+const parts = (o: Outpost): Plan[] => [...o.line, ...o.rows.slice(0, 2).flat(), ...o.guard, ...o.rows.slice(2).flat(), ...o.steel];
+
+/** Whether all of an outpost stands. */
+export const stands = (p: Player, o: Outpost): boolean => p.missing(parts(o)).length === 0;
 
 /** Makes what of an outpost is missing, as much of it as the stores give, from the first part on. Answers those that are taken along. */
 async function pack(p: Player, f: Factory, o: Outpost): Promise<Plan[]> {
@@ -78,18 +84,41 @@ async function pack(p: Player, f: Factory, o: Outpost): Promise<Plan[]> {
   return part;
 }
 
-/** Empties the chests of an outpost into the bag, and fills its fires and guns. */
+/** Empties the chests of an outpost into the bag, with what is more than a load made into steel there, and fills its fires and guns. */
 async function serve(p: Player, o: Outpost): Promise<void> {
   const here = (await p.survey()).filter((e) => inside(o.box, e));
   const plate = `${o.ore}-plate`;
   /** On the way to one thing the character may have to take down another to get by. */
-  const stands = (e: Entity) => p.standing.get(at(e))?.$handle === e.$handle;
-  for (const e of here.filter((e) => e.name === "iron-chest" && (e.holds?.[plate] ?? 0) > 0)) {
-    await p.take(e, { [plate]: e.holds![plate]! });
+  const isThere = (e: Entity) => p.standing.get(at(e))?.$handle === e.$handle;
+  // Of each steel furnace's two chests the first, the western one, feeds it.
+  const chests = o.steel.filter((e) => e.name === "iron-chest");
+  const west = new Set(chests.filter((_, i) => i % 2 === 0).map(at)), east = new Set(chests.filter((_, i) => i % 2 === 1).map(at));
+  for (const e of here.filter((e) => east.has(at(e)) && (e.holds?.["steel-plate"] ?? 0) > 0)) {
+    await p.take(e, { "steel-plate": e.holds!["steel-plate"]! });
+  }
+  const full = here.filter((e) => e.name === "iron-chest" && !west.has(at(e)) && !east.has(at(e)) && (e.holds?.[plate] ?? 0) > 0);
+  const inTheBag = async () => (await p.have(plate)) + (await p.have("steel-plate"));
+  let spare = full.reduce((sum, e) => sum + e.holds![plate]!, await inTheBag()) - LOAD;
+  const hungry = here.filter((e) => west.has(at(e)) && FEED - (e.holds?.[plate] ?? 0) >= 200);
+  for (const e of full) {
+    if (spare <= 0 && (await inTheBag()) >= LOAD) {
+      break;
+    }
+    if (isThere(e)) {
+      await p.take(e, { [plate]: e.holds![plate]! });
+    }
+    while (spare >= 200 && hungry.length > 0 && (await p.have(plate)) >= 1500) {
+      const chest = hungry.shift()!;
+      const give = Math.min(FEED - (chest.holds?.[plate] ?? 0), spare, await p.have(plate));
+      if (isThere(chest)) {
+        await p.put(chest, { [plate]: give });
+        spare -= give;
+      }
+    }
   }
   for (const e of here.filter((e) => e.name.endsWith("furnace") && (e.holds?.coal ?? 0) < FUEL / 2)) {
     const give = Math.min(FUEL - (e.holds?.coal ?? 0), await p.have("coal"));
-    if (give > 0 && stands(e)) {
+    if (give > 0 && isThere(e)) {
       await p.put(e, { coal: give }, "fuel");
     }
   }
@@ -105,25 +134,25 @@ async function fill(p: Player, o: Outpost): Promise<void> {
   for (let round = 0; round < 10; round++) {
     await serve(p, o);
     await p.settle();
-    const plates = await p.have(`${o.ore}-plate`);
+    const plates = await p.have(`${o.ore}-plate`), steel = await p.have("steel-plate");
     const digs = [...p.standing.values()].some((e) => e.name === "electric-mining-drill" && inside(o.box, e) && /working|low_power|waiting/.test(e.status ?? ""));
-    if (plates >= LOAD || !digs) {
-      console.log(`  ${plates} plates in the bag${digs ? "" : ", and no drill works"}`);
+    if (plates + steel >= LOAD || !digs) {
+      console.log(`  ${plates} plates and ${steel} steel in the bag${digs ? "" : ", and no drill works"}`);
       return;
     }
     await p.wait(40);
   }
 }
 
-/** A load goes at once into the chests of the smelters at home that have room, the emptiest first: what is in the bag is lost with the next death. */
+/** Answers how many plates came, a plate of steel for the five that went into it. A load goes at once into the chests of the smelters at home that have room, the emptiest first: what is in the bag is lost with the next death. */
 export async function store(p: Player, site: Site): Promise<number> {
   await p.survey();
   const slots = (e: Entity) => Object.entries(e.holds ?? {}).reduce((n, [item, count]) => n + Math.ceil(count / stackOf(item)), 0);
   const smelters = new Set(site.stages.filter((s) => /^(iron|copper) \d/.test(s.name)).flatMap((s) => s.plan!).filter((e) => e.name === "iron-chest").map(at));
   let brought = 0;
-  for (const plate of ["iron-plate", "copper-plate"]) {
+  for (const [plate, worth] of [["steel-plate", 5], ["iron-plate", 1], ["copper-plate", 1]] as [string, number][]) {
     let left = await p.have(plate);
-    brought += left;
+    brought += left * worth;
     const roomy = [...p.standing.values()].filter((e) => smelters.has(at(e)) && slots(e) < 30).sort((a, b) => slots(a) - slots(b) || far(a, p.position) - far(b, p.position));
     for (const chest of roomy) {
       if (left < 200) {
@@ -140,7 +169,7 @@ export async function trip(p: Player, f: Factory, site: Site): Promise<number> {
   const o = site.outpost!;
   await outfit(p, f);
   const carried = await pack(p, f, o);
-  const furnaces = o.rows.flat().filter((e) => e.name.endsWith("furnace")).length;
+  const furnaces = [...o.rows.flat(), ...o.steel].filter((e) => e.name.endsWith("furnace")).length;
   await f.fetch({ coal: FUEL * furnaces, "firearm-magazine": 100 });
   const line = new Set(o.line.map(at));
   await p.ensure(carried.filter((e) => line.has(at(e))));

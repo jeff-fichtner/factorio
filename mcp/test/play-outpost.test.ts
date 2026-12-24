@@ -60,8 +60,8 @@ describe("a trip", () => {
   /** What of the outpost does not stand in the game, whatever the scripts make of it. */
   const absent = async () => {
     const stands = new Set((await p.survey()).map((e) => `${e.name} ${at(e)}`));
-    const { line, rows, guard } = site.outpost!;
-    return [...line, ...rows.flat(), ...guard].map((e) => `${e.name} ${at(e)}`).filter((e) => !stands.has(e));
+    const { line, rows, steel, guard } = site.outpost!;
+    return [...line, ...rows.flat(), ...steel, ...guard].map((e) => `${e.name} ${at(e)}`).filter((e) => !stands.has(e));
   };
   const CHESTS: Point[] = [{ x: 20.5, y: 40.5 }, { x: 22.5, y: 40.5 }];
   /** Home: a steam engine and a pole are what the plan knows of its power, the smelters' chests where plates go. */
@@ -130,6 +130,24 @@ describe("a trip", () => {
     const brought = await trip(p, new Factory(p, site), site);
     assert.deepEqual(await absent(), []);
     assert.ok(brought >= 1000, `${brought} plates brought`);
+  });
+
+  it("makes steel of the plates that are more than a load, and brings it home the next time", async () => {
+    const steelAtHome = async () => (await p.survey()).filter((e) => CHESTS.some((c) => at(c) === at(e))).reduce((sum, e) => sum + (e.holds?.["steel-plate"] ?? 0), 0);
+    const chests = site.outpost!.rows.flat().filter((e) => e.name === "iron-chest").slice(0, 5);
+    // Home has two chests, and a load fills them.
+    const emptyHome = 'for _, e in pairs(game.surfaces.nauvis.find_entities_filtered{ force = "player", name = "iron-chest", area = { { 0, 0 }, { 60, 60 } } }) do e.clear_items_inside() end';
+    await lua(`local s = game.surfaces.nauvis
+      ${emptyHome}
+      for _, at in pairs(helpers.json_to_table('${JSON.stringify(chests.map((e) => [e.x, e.y]))}')) do s.find_entity("iron-chest", at).insert{ name = "iron-plate", count = 3200 } end
+      storage.own.clear_items_inside()`);
+    await p.survey();
+    await trip(p, new Factory(p, site), site);
+    await p.wait(300);
+    await lua(emptyHome);
+    await p.survey();
+    await trip(p, new Factory(p, site), site);
+    assert.ok((await steelAtHome()) >= 100, `${await steelAtHome()} steel came home`);
   });
 
   it("brings what is at hand home when a trip was broken off", async () => {

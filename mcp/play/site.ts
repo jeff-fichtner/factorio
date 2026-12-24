@@ -34,8 +34,8 @@ export interface Site {
   outpost?: Outpost;
 }
 
-/** A field further off, dug when those at home run out: smelters as at home, on a line of poles from there. */
-export interface Outpost { ore: "iron" | "copper"; box: Box; middle: Point; line: Plan[]; rows: Plan[][]; guard: Plan[] }
+/** A field further off, dug when those at home run out: smelters as at home, on a line of poles from there, and furnaces for steel, which takes a fifth of the room in the bag. */
+export interface Outpost { ore: "iron" | "copper"; box: Box; middle: Point; line: Plan[]; rows: Plan[][]; steel: Plan[]; guard: Plan[] }
 
 const N = 0, E = 4, S = 8, W = 12;
 
@@ -561,14 +561,20 @@ export function planOutpost(site: Site, ground: Ground, field: Patch, ore: "iron
   ground.take(stands, 0);
   const columns = smelterField(ground, ore === "iron" ? "i" : "c", field.box, 20, "steel-furnace");
   // Poles that take no wood: the makings are carried from the stores at home.
-  const rows = columns.flatMap((c) => c.rows).map((row) => row.map((e) => (e.name === "small-electric-pole" ? { ...e, name: "medium-electric-pole" } : e)));
+  const steady = (plan: Plan[]) => plan.map((e) => (e.name === "small-electric-pole" ? { ...e, name: "medium-electric-pole" } : e));
+  const rows = columns.flatMap((c) => c.rows).map(steady);
   if (rows.length === 0) {
     throw new Error(`no smelter fits on the field at ${at(field.middle)}`);
   }
   ground.take(rows.flat(), 1);
-  const posts = guard(ground, rows.flat(), nests, 14);
+  const spot = ore === "iron" ? placeBlock(ground, 8, 5 * 3 + 2, middle(boxOf(rows.flat()))) : undefined;
+  const steel = spot === undefined ? [] : steady(move([0, 1, 2, 3, 4].flatMap((r) => steelPlan(r, "steel-furnace")), spot.x + 1, spot.y + 1));
+  ground.take(steel, 1);
+  const smelts = [...rows.flat(), ...steel];
+  const posts = guard(ground, smelts, nests, 14);
   const line = wire(ground, stands, rows.flat(), "medium-electric-pole");
-  return { ore, box: grow(boxOf(rows.flat()), 14), middle: middle(boxOf(rows.flat())), line, rows, guard: posts.flat() };
+  const link = wire(ground, [...stands, ...rows.flat(), ...line], steel, "medium-electric-pole");
+  return { ore, box: grow(boxOf(smelts), 14), middle: middle(boxOf(rows.flat())), line, rows, steel: [...link, ...steel], guard: posts.flat() };
 }
 
 /** The nearest place for a gun or a pole to a point. */

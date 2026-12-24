@@ -2,12 +2,12 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GameError } from "../src/link.ts";
 import { clearNest } from "./clear.ts";
-import { comeHome, trip } from "./outpost.ts";
+import { comeHome, stands, trip } from "./outpost.ts";
 import { Factory, waitsFor } from "./factory.ts";
 import { apart, Ground } from "./ground.ts";
 import { burners } from "./opening.ts";
 import { bestField, nestsRound, oilFields, scout, wideGround } from "./scout.ts";
-import { addWells, isHome, planOutpost, planSite, type Site } from "./site.ts";
+import { addWells, isHome, planOutpost, planSite, type Outpost, type Site } from "./site.ts";
 import { Library } from "../src/library.ts";
 import { add, clock, Died, far, Full, Player, type Entity, type Items, type Point } from "./player.ts";
 import { research, type Stage } from "./stages.ts";
@@ -174,7 +174,9 @@ async function nests(within = WATCHED): Promise<Point[]> {
   const all = await nestsRound(p, site.middle, 900);
   return all.filter((n) => apart(site.home, n) < within || (within === WATCHED && inFields(n)));
 }
-const inFields = (n: Point) => (site.wells !== undefined && apart(site.wells, n) < TOO_NEAR) || (site.outpost !== undefined && p.tick > DIG * HOUR && apart(site.outpost.box, n) < TOO_NEAR);
+const inFields = (n: Point) => (site.wells !== undefined && apart(site.wells, n) < TOO_NEAR) || (site.outpost !== undefined && p.tick > DIG * HOUR && onTheWay(site.outpost, n));
+/** Whether a nest stands where a trip leads: at the outpost or at a pole on the way there. */
+const onTheWay = (o: Outpost, n: Point) => apart(o.box, n) < TOO_NEAR || o.line.some((e) => far(e, n) < 45);
 
 async function makings(items: Items): Promise<Items> {
   const held = await p.inventory();
@@ -331,9 +333,20 @@ async function step(): Promise<boolean> {
   if (last !== undefined && upTo.length > 0 && upTo.every(isDone)) {
     return true;
   }
-  // Plates come from the next field before the iron at home is dug out: its drills hang on medium poles.
-  const atOutpost = site.outpost !== undefined && known.some((n) => apart(site.outpost!.box, n) < TOO_NEAR);
-  if (site.outpost !== undefined && !atOutpost && p.tick > DIG * HOUR && done.has("electric-energy-distribution-1") && done.has("advanced-material-processing") && p.tick >= nextTrip && (f.stock(await p.inventory())["iron-plate"] ?? 0) < 3000) {
+  // The next field is opened while the iron at home still pays for it, and dug from then on when plates run low. Its drills hang on medium poles.
+  const { outpost } = site;
+  const due = outpost !== undefined && p.tick > DIG * HOUR && done.has("electric-energy-distribution-1") && done.has("advanced-material-processing") && p.tick >= nextTrip
+    && ((f.stock(await p.inventory())["iron-plate"] ?? 0) < 8000 || !stands(p, outpost));
+  const between = due ? known.filter((n) => onTheWay(outpost, n)) : [];
+  if (between.length > 0 && p.tick - lastRaid > 20 * 3600) {
+    // No plates come home past a nest, so it goes whatever the stores hold, if they give a kit at all.
+    const kit = await sweep(between, SMALL_KIT);
+    if (Object.keys(kit).length === 0) {
+      lastRaid = p.tick;
+      return false;
+    }
+  }
+  if (due && between.length === 0) {
     say("to the outpost for iron");
     f.keep = {};
     // Put off before it begins, so that a trip that ends in a death is not begun again at once.

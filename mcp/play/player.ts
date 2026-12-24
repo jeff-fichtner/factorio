@@ -195,6 +195,9 @@ export class Player {
       if (far(this.position, to) <= within) {
         return;
       }
+      if (result.detail === "no path" && (await this.stepBeside(to, within))) {
+        return;
+      }
       // Held up by something the pathfinder thought passable: a rock or a wreck is mined, and from a few tiles aside there is another way.
       if (await this.clearGround({ name: "iron-chest", x: this.position.x, y: this.position.y })) {
         continue;
@@ -212,6 +215,50 @@ export class Player {
       return;
     }
     throw new Error(`could not walk to ${at(to)}: ${JSON.stringify(result)}, at ${at(this.position)}`);
+  }
+
+  /**
+   * Walks to an open tile within reach of a place that is itself shut in by buildings: the pathfinder looks for a way to the
+   * place, and finds none though it can be reached from outside.
+   */
+  async stepBeside(to: Point, within: number): Promise<boolean> {
+    const R = Math.ceil(within) + 24, left = Math.floor(to.x) - R, top = Math.floor(to.y) - R, side = 2 * R + 1;
+    const { rows } = await this.op<{ rows: Record<string, string> }>("terrain", { area: { left_top: { x: left, y: top }, right_bottom: { x: left + side, y: top + side } } });
+    const open = Object.values(rows).map((row) => [...row].map((letter) => !"~#?BXOt".includes(letter)));
+    // Every open tile that can be walked to from the edge of the area.
+    const reached = new Set<number>();
+    const next: number[] = [];
+    const visit = (x: number, y: number) => {
+      const i = y * side + x;
+      if (open[y]?.[x] === true && !reached.has(i)) {
+        reached.add(i);
+        next.push(i);
+      }
+    };
+    for (let i = 0; i < side; i++) {
+      visit(i, 0);
+      visit(i, side - 1);
+      visit(0, i);
+      visit(side - 1, i);
+    }
+    while (next.length > 0) {
+      const i = next.pop()!, x = i % side, y = Math.floor(i / side);
+      visit(x + 1, y);
+      visit(x - 1, y);
+      visit(x, y + 1);
+      visit(x, y - 1);
+    }
+    const spots = [...reached].map((i) => ({ x: left + (i % side) + 0.5, y: top + Math.floor(i / side) + 0.5 }))
+      .filter((spot) => far(spot, to) <= within - 0.8).sort((a, b) => far(a, this.position) - far(b, this.position));
+    for (const spot of spots.filter((_, i) => i % 8 === 0).slice(0, 4)) {
+      const { task } = await this.op<{ task: number }>("walk_to", { position: spot, radius: 0.5 });
+      await this.task(task);
+      this.position = (await this.op<{ position: Point }>("actor")).position;
+      if (far(this.position, to) <= within) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Shoots what has come close, before it does anything else. */

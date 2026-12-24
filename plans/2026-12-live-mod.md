@@ -267,6 +267,32 @@ Rules the scripts keep, each from a fault of the first run: every step starts by
 before anything else, and has a limit; stages know from the game's data which technologies they wait for; nests within 210 tiles are
 looked for every quarter of an hour; a test proves offline that every machine of the plan has power.
 
+### The third run: the plan, written before its first tick
+A map nobody has seen: the seed is drawn at random as the run starts, default settings and difficulty, biters on, 48 hours at most. This plan holds only
+what is true of any map; where things stand is worked out by `mcp/play/site.ts` from what is charted when the game begins.
+
+What is known without looking: the start area holds iron, copper, coal, stone and water within some 200 tiles. It rarely holds oil: of twelve practice
+seeds one had a well there, and the nearest field of three or more was 300 to 490 tiles off. So the character looks for it on foot.
+
+| By | Stage |
+|---|---|
+| 0h20 | Eight to twelve burner drills with their furnaces, one boiler, two labs |
+| 0h30 | The first eight turrets, towards the nearest nests known; electric mining researched |
+| 1h00 | Coal by electric drills, the belt that feeds the boilers, the second boiler, first smelters of iron and copper |
+| 1h30 | Magazines by machine; the walk round at 330 tiles, and further out later if it shows no oil |
+| 2h00 | Nests within 170 tiles of the factory cleared, and any that settle there from then on |
+| 3h00 | Red and green science by machine, eight labs, four radars; the search for the next iron |
+| 4h00 | Turrets on every side that land leads up to |
+| 6h00 | Oil: wells, a pipeline with a pump every 280 tiles, refineries |
+| 7h00 | The outpost on the next iron may open, whenever plates at home run low |
+| 8h00 | Blue science, sixteen labs |
+| 12h00 | Purple and yellow science |
+| 18h00 | The silo |
+| 22h00 | 100 rocket parts, launch |
+
+How the points of the list above are met: 1. `find`, `get` and `call` are held to the map while the run is fair. 2. Practice games on other seeds, counted in the pull
+request. 3. to 6. are stages. 7. Every save goes to the main checkout's `out/runs/rocket-3/` as it is made.
+
 ## The guide, once built on top
 Decided by Jeff on 2026-12-21: a guide follows science, then safety, then the rocket.
 1. Science: keep the current research supplied; each step is what to set up so its packs get made.

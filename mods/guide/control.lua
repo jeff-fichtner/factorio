@@ -1,0 +1,187 @@
+-- The guide: says what to do right now, and never does any of it. What it knows of the game comes from look.lua, what it makes of it from
+-- steps.lua and playbook.lua, and panel.lua puts it on the screen of the player who runs it.
+local play = require("playbook")
+local FEW = 3
+-- A new list has to come out of this many looks in a row before it takes the place of the one on the screen.
+local STEADY = 2
+
+local make_book, make_look, make_steps, make_panel = require("book"), require("look"), require("steps"), require("panel")
+-- Prototypes are there from the first event on, so what is read from them is made then.
+local book, look, steps, panel
+
+local function ready()
+  if book == nil then
+    book = make_book(play)
+    look = make_look(play, book)
+    steps = make_steps(play, book)
+    panel = make_panel(steps, book)
+  end
+end
+
+local function force_of()
+  return game.forces.player
+end
+
+local function surface_of()
+  return game.surfaces.nauvis or game.surfaces[1]
+end
+
+local function start_place()
+  for _, player in pairs(game.players) do
+    return math.floor(player.physical_position.x / 32), math.floor(player.physical_position.y / 32)
+  end
+  local spawn = force_of().get_spawn_position(surface_of())
+  return math.floor(spawn.x / 32), math.floor(spawn.y / 32)
+end
+
+local function begin()
+  ready()
+  storage.views = storage.views or {}
+  storage.marks = storage.marks or {}
+  storage.tasks, storage.stock, storage.keys, storage.waiting = {}, {}, "", nil
+  local cx, cy = start_place()
+  storage.look = { look_at = 0, losses = {}, land = look.new_land(cx, cy) }
+end
+
+local function keys_of(tasks)
+  local keys = {}
+  for i, task in ipairs(tasks) do
+    keys[i] = task.key
+  end
+  return table.concat(keys, " ")
+end
+
+-- A number on the map and on the ground at each task's place, for the players alone.
+local function mark(player, view, tasks)
+  for _, one in ipairs(storage.marks[player.index] or {}) do
+    if one.valid then
+      one.destroy()
+    end
+  end
+  local marks = {}
+  if view == panel.FULL then
+    for i, task in ipairs(tasks) do
+      if task.at then
+        for _, mode in ipairs({ "chart", "game" }) do
+          marks[#marks + 1] = rendering.draw_text{
+            text = tostring(i), color = { 0.98, 0.66, 0.22 }, scale = mode == "chart" and 2 or 3, target = { x = task.at.x, y = task.at.y }, surface = surface_of(),
+            players = { player.index }, render_mode = mode, alignment = "center", vertical_alignment = "middle", scale_with_zoom = mode == "chart",
+          }
+        end
+      end
+    end
+  end
+  storage.marks[player.index] = marks
+end
+
+local function show(player, changed)
+  local view = storage.views[player.index] or panel.FULL
+  panel.show(player, view, storage.tasks, storage.stock, changed)
+  if changed then
+    mark(player, view, storage.tasks)
+  end
+end
+
+-- Takes a new list in: at once while there is none, else when it has come out twice, so that a machine that stops for a moment does not
+-- change the panel. The words of the tasks that stay are brought up to date.
+local function take(tasks, stock)
+  local keys = keys_of(tasks)
+  storage.stock = stock
+  if keys ~= storage.keys and storage.keys ~= "" then
+    if storage.waiting == nil or storage.waiting.keys ~= keys then
+      storage.waiting = { keys = keys, seen = 1 }
+    else
+      storage.waiting.seen = storage.waiting.seen + 1
+    end
+    if storage.waiting.seen < STEADY then
+      return
+    end
+  end
+  storage.waiting = nil
+  storage.keys, storage.tasks = keys, tasks
+  for _, player in pairs(game.connected_players) do
+    show(player, true)
+  end
+end
+
+script.on_init(begin)
+script.on_configuration_changed(begin)
+
+script.on_event(defines.events.on_tick, function(event)
+  ready()
+  if storage.facts then
+    local facts = storage.facts
+    storage.facts = nil
+    take(steps.choose(facts, FEW), facts.stock)
+  else
+    storage.facts = look.tick(storage.look, force_of(), surface_of())
+  end
+  if event.tick % 60 == 0 then
+    for _, player in pairs(game.connected_players) do
+      show(player, false)
+    end
+  end
+end)
+
+script.on_event("guide-toggle", function(event)
+  ready()
+  storage.views[event.player_index] = (storage.views[event.player_index] or panel.FULL) % panel.HIDDEN + 1
+  show(game.get_player(event.player_index), true)
+end)
+
+-- A click on where something is shows it on the player's map.
+script.on_event(defines.events.on_gui_click, function(event)
+  local task = event.element.valid and event.element.tags.guide_task and storage.tasks[event.element.tags.guide_task]
+  if task and task.at then
+    game.get_player(event.player_index).set_controller{ type = defines.controllers.remote, position = task.at, surface = surface_of() }
+  end
+end)
+
+script.on_event(defines.events.on_player_removed, function(event)
+  storage.views[event.player_index], storage.marks[event.player_index] = nil, nil
+end)
+
+-- What biters destroy. Only buildings are listened for, so that a fight costs nothing here.
+local BUILDINGS = {
+  "assembling-machine", "furnace", "mining-drill", "lab", "boiler", "generator", "ammo-turret", "electric-turret", "fluid-turret", "container", "electric-pole",
+  "transport-belt", "inserter", "pipe", "pipe-to-ground", "wall", "radar", "offshore-pump", "rocket-silo", "solar-panel",
+}
+local filters = {}
+for i, kind in ipairs(BUILDINGS) do
+  filters[i] = { filter = "type", type = kind }
+end
+script.on_event(defines.events.on_entity_died, function(event)
+  local entity = event.entity
+  if entity.force == force_of() and event.force and event.force.name == "enemy" and entity.surface == surface_of() then
+    local losses = storage.look.losses
+    losses[#losses + 1] = { tick = event.tick, name = entity.name, x = entity.position.x, y = entity.position.y }
+    if #losses > 50 then
+      table.remove(losses, 1)
+    end
+  end
+end, filters)
+
+-- For programs that check the guide or ask it: the tasks as they stand, as they come out of a full look now, or for made-up facts.
+remote.add_interface("guide", {
+  tasks = function()
+    return storage.tasks
+  end,
+  now = function()
+    ready()
+    local state = { look_at = 0, losses = storage.look.losses, land = look.new_land(storage.look.land.cx, storage.look.land.cy) }
+    local facts
+    while state.land.passes == 0 or facts == nil do
+      facts = look.tick(state, force_of(), surface_of()) or facts
+    end
+    facts = nil
+    state.round, state.look_at = nil, 0
+    while facts == nil do
+      facts = look.tick(state, force_of(), surface_of())
+    end
+    return { tasks = steps.choose(facts, FEW), lists = steps.lists(facts), facts = facts }
+  end,
+  judge = function(facts)
+    ready()
+    return steps.choose(facts, FEW)
+  end,
+})

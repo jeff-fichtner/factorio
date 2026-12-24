@@ -1,0 +1,489 @@
+-- Reads the factory and the map, a little each tick, into plain facts for steps.lua. It reads what a player could see: the player's own
+-- buildings, ground that is on the map, and nests the way the map draws them. It changes nothing in the game.
+--
+-- Two readings go on side by side. A round reads every building that makes, powers, stores or defends something, a few a tick. The sweep
+-- goes over the ground in a widening square round the factory, a chunk a tick, for ore, water and nests.
+return function(play, book)
+  local M = {}
+  local STATUS = defines.entity_status
+  local CHUNK = 32
+
+  local GROUPS = {
+    { "assembling-machine", "furnace" },
+    { "mining-drill" },
+    { "lab" },
+    { "boiler", "generator", "solar-panel", "offshore-pump", "rocket-silo", "radar" },
+    { "ammo-turret", "electric-turret", "fluid-turret" },
+    { "container", "logistic-container" },
+  }
+
+  local NO_POWER = { [STATUS.no_power] = true, [STATUS.not_plugged_in_electric_network] = true }
+  local STARVED = {
+    [STATUS.item_ingredient_shortage] = true, [STATUS.fluid_ingredient_shortage] = true, [STATUS.no_ingredients] = true,
+    [STATUS.no_input_fluid] = true, [STATUS.low_input_fluid] = true, [STATUS.missing_required_fluid] = true, [STATUS.waiting_for_source_items] = true,
+  }
+  local FULL = {
+    [STATUS.full_output] = true, [STATUS.waiting_for_space_in_destination] = true, [STATUS.not_enough_space_in_output] = true,
+    [STATUS.full_burnt_result_output] = true,
+  }
+
+  local function key_of(cx, cy)
+    return cx .. "," .. cy
+  end
+
+  local function chunk_of(position)
+    return math.floor(position.x / CHUNK), math.floor(position.y / CHUNK)
+  end
+
+  -- What a building is doing, in the guide's words.
+  local function doing(entity)
+    local status = entity.status
+    if status == STATUS.working or status == STATUS.normal then
+      return "working"
+    elseif status == STATUS.low_power then
+      return "slow"
+    elseif NO_POWER[status] then
+      return "nopower"
+    elseif status == STATUS.no_fuel then
+      return "nofuel"
+    elseif STARVED[status] then
+      return "starved"
+    elseif FULL[status] then
+      return "full"
+    elseif status == STATUS.no_minable_resources then
+      return "dry"
+    end
+    return "other"
+  end
+
+  -- Counts a building in its group and keeps where the first one in each state stands.
+  local function count(groups, key, entity, state)
+    local group = groups[key]
+    if group == nil then
+      group = { n = 0, machine = entity.name, capacity = 0, at = {}, missing = {}, working = 0, slow = 0, nopower = 0, nofuel = 0, starved = 0, full = 0, dry = 0, other = 0 }
+      groups[key] = group
+    end
+    group.n = group.n + 1
+    group[state] = group[state] + 1
+    if group.at[state] == nil then
+      local position = entity.position
+      group.at[state] = { x = position.x, y = position.y }
+    end
+    return group
+  end
+
+  local function stands(facts, entity)
+    local cx, cy = chunk_of(entity.position)
+    facts.cells[key_of(cx, cy)] = { cx, cy }
+    return cx, cy
+  end
+
+  local function read_machine(facts, entity)
+    stands(facts, entity)
+    local recipe = entity.get_recipe()
+    local name, crafts = recipe and recipe.name, entity.type == "furnace"
+    if name == nil and crafts then
+      local previous = entity.previous_recipe
+      name = previous and (type(previous.name) == "string" and previous.name or previous.name.name)
+    end
+    if name == nil then
+      facts.idle[entity.name] = (facts.idle[entity.name] or 0) + 1
+      return
+    end
+    local state = doing(entity)
+    local group = count(facts.recipes, name, entity, state)
+    group.capacity = group.capacity + entity.crafting_speed * 60 / prototypes.recipe[name].energy
+    if state == "starved" and group.starved <= 6 then
+      for _, one in ipairs(prototypes.recipe[name].ingredients) do
+        local there = one.type == "fluid" and entity.get_fluid_count(one.name) or entity.get_item_count(one.name)
+        if there < one.amount then
+          group.missing[one.name] = (group.missing[one.name] or 0) + 1
+        end
+      end
+    elseif state == "full" and group.blocked == nil and #prototypes.recipe[name].products > 1 then
+      -- With several products, one that nobody takes stops the others: the fullest one.
+      local most = 0
+      for _, one in ipairs(prototypes.recipe[name].products) do
+        local there = one.type == "fluid" and entity.get_fluid_count(one.name) or entity.get_item_count(one.name)
+        if there > most then
+          most, group.blocked = there, one.name
+        end
+      end
+    end
+  end
+
+  local function read_drill(facts, entity)
+    local cx, cy = stands(facts, entity)
+    local target, state = entity.mining_target, doing(entity)
+    if target == nil then
+      facts.dry = facts.dry + 1
+      return
+    end
+    local group = count(facts.drills, target.name, entity, state)
+    group.capacity = group.capacity + book.digs(entity.name, target.name)
+    group.chunks = group.chunks or {}
+    group.chunks[key_of(cx, cy)] = true
+  end
+
+  local function read_lab(facts, entity)
+    stands(facts, entity)
+    local labs, state = facts.labs, doing(entity)
+    labs.n = labs.n + 1
+    labs[state] = (labs[state] or 0) + 1
+    if labs.at == nil or state == "nopower" and not labs.unplugged then
+      local position = entity.position
+      labs.at, labs.unplugged = { x = position.x, y = position.y }, state == "nopower"
+    end
+    for _, pack in pairs(entity.get_inventory(defines.inventory.lab_input).get_contents()) do
+      labs.with[pack.name] = (labs.with[pack.name] or 0) + 1
+      labs.packs[pack.name] = (labs.packs[pack.name] or 0) + pack.count
+    end
+  end
+
+  local function read_utility(facts, entity)
+    stands(facts, entity)
+    local kind, power = entity.type, facts.power
+    local position = entity.position
+    if kind == "generator" then
+      power.engines = power.engines + 1
+      power.capacity = power.capacity + entity.prototype.get_max_power_output() * 60
+      power.output = power.output + entity.energy_generated_last_tick * 60
+      power.at = power.at or { x = position.x, y = position.y }
+      local state = doing(entity)
+      if state == "nopower" or state == "starved" then
+        power[state] = power[state] + 1
+        power[state .. "_at"] = power[state .. "_at"] or { x = position.x, y = position.y }
+      end
+    elseif kind == "boiler" then
+      power.boilers = power.boilers + 1
+      if entity.status == STATUS.no_fuel then
+        power.cold = power.cold + 1
+        power.cold_at = power.cold_at or { x = position.x, y = position.y }
+      end
+    elseif kind == "solar-panel" then
+      power.solar = power.solar + 1
+    elseif kind == "offshore-pump" then
+      facts.pumps = facts.pumps + 1
+      facts.pump_at = facts.pump_at or { x = position.x, y = position.y }
+    elseif kind == "radar" then
+      facts.radars = facts.radars + 1
+    elseif kind == "rocket-silo" then
+      local silo = { parts = entity.rocket_parts, ready = entity.rocket_silo_status == defines.rocket_silo_status.rocket_ready, state = doing(entity), missing = {}, at = { x = position.x, y = position.y } }
+      if silo.state == "starved" then
+        for _, one in ipairs(prototypes.recipe[play.rocket_part].ingredients) do
+          if entity.get_item_count(one.name) < one.amount then
+            silo.missing[one.name] = 1
+          end
+        end
+      end
+      if facts.silo == nil or silo.parts > facts.silo.parts then
+        facts.silo = silo
+      end
+    end
+  end
+
+  local function read_turret(facts, entity)
+    local position, rounds = entity.position, 1
+    if entity.type == "ammo-turret" then
+      rounds = entity.get_inventory(defines.inventory.turret_ammo).get_item_count()
+    elseif entity.type == "fluid-turret" then
+      rounds = entity.get_fluid_count()
+    end
+    facts.turrets[#facts.turrets + 1] = { x = position.x, y = position.y, loaded = rounds > 0 }
+  end
+
+  local function read_chest(facts, entity)
+    local position
+    for _, one in pairs(entity.get_inventory(defines.inventory.chest).get_contents()) do
+      local stock = facts.stock[one.name]
+      if stock == nil then
+        stock = { n = 0, most = 0 }
+        facts.stock[one.name] = stock
+      end
+      stock.n = stock.n + one.count
+      if one.count > stock.most then
+        position = position or entity.position
+        stock.most, stock.at = one.count, { x = position.x, y = position.y }
+      end
+    end
+  end
+
+  local READERS = { read_machine, read_drill, read_lab, read_utility, read_turret, read_chest }
+  local CHESTS = #GROUPS
+
+  local function research_of(force)
+    local current = force.current_research
+    if current == nil then
+      return nil
+    end
+    local research = { name = current.name, count = current.research_unit_count, seconds = current.research_unit_energy / 60, progress = force.research_progress, packs = {} }
+    for _, one in ipairs(current.research_unit_ingredients) do
+      research.packs[#research.packs + 1] = { name = one.name, amount = one.amount }
+    end
+    return research
+  end
+
+  local function new_facts(force)
+    return {
+      recipes = {}, drills = {}, idle = {}, labs = { n = 0, working = 0, with = {}, packs = {} }, dry = 0, pumps = 0, radars = 0,
+      power = { engines = 0, capacity = 0, output = 0, boilers = 0, cold = 0, solar = 0, nopower = 0, starved = 0 },
+      turrets = {}, stock = {}, cells = {}, research = research_of(force),
+    }
+  end
+
+  -- The ground -----------------------------------------------------------------------------------
+
+  -- The nth chunk of a square spiral round 0,0: 0 is the middle, then ring after ring.
+  local function spiral(n)
+    if n == 0 then
+      return 0, 0
+    end
+    local ring = math.ceil((math.sqrt(n + 1) - 1) / 2)
+    local side = 2 * ring
+    local along = n - (side - 1) * (side - 1)
+    local step = along % side
+    local which = math.floor(along / side)
+    if which == 0 then
+      return ring, -ring + 1 + step
+    elseif which == 1 then
+      return ring - 1 - step, ring
+    elseif which == 2 then
+      return -ring, ring - 1 - step
+    end
+    return -ring + 1 + step, -ring
+  end
+  M.spiral = spiral
+
+  -- Whether the map draws an enemy at a place: its pixel there has the enemy's colour. A nest that settled where nobody has looked since is not drawn.
+  local function drawn_red(chart, position)
+    local x, y = math.floor(position.x) % CHUNK, math.floor(position.y) % CHUNK
+    local low, high = string.byte(chart, (y * CHUNK + x) * 2 + 1, (y * CHUNK + x) * 2 + 2)
+    local pixel = high * 256 + low
+    local red, green, blue = math.floor(pixel / 2048), math.floor(pixel / 32) % 64 / 2, pixel % 32
+    return red > 2 * green and red > 2 * blue
+  end
+
+  local function read_nests(land, force, surface, cx, cy, area)
+    local nests = surface.find_entities_filtered{ area = area, type = { "unit-spawner", "turret" }, force = "enemy" }
+    if #nests == 0 then
+      return nil
+    end
+    -- Ground that waits to be drawn is drawn as it stands.
+    local seen = force.is_chunk_visible(surface, { cx, cy }) or force.is_chunk_requested_for_charting(surface, { cx, cy })
+    local chart = not seen and force.get_chunk_chart(surface, { cx, cy })
+    local found = { spawners = 0, worms = 0, x = 0, y = 0 }
+    for _, entity in pairs(nests) do
+      local position = entity.position
+      local ox, oy = chunk_of(position)
+      if ox == cx and oy == cy and (seen or chart and drawn_red(chart, position)) then
+        local kind = entity.type == "unit-spawner" and "spawners" or "worms"
+        found[kind] = found[kind] + 1
+        found.x, found.y = found.x + position.x, found.y + position.y
+      end
+    end
+    local all = found.spawners + found.worms
+    if all == 0 then
+      return nil
+    end
+    found.x, found.y = found.x / all, found.y / all
+    found.smoke = surface.get_pollution({ found.x, found.y }) > 0
+    return found
+  end
+
+  -- Adds up the ore of a chunk from every eighth tile of it: a chunk holds up to 1,024.
+  local SAMPLE = 8
+  local function read_ore(surface, cx, cy, area)
+    local ore
+    for i, entity in pairs(surface.find_entities_filtered{ area = area, type = "resource" }) do
+      local name = entity.name
+      local well = name == "crude-oil"
+      if well or i % SAMPLE == 1 then
+        ore = ore or {}
+        local sum = ore[name] or { n = 0, amount = 0, x = 0, y = 0 }
+        local position = entity.position
+        sum.n, sum.amount, sum.x, sum.y = sum.n + 1, sum.amount + (well and 1 or entity.amount * SAMPLE), sum.x + position.x, sum.y + position.y
+        ore[name] = sum
+      end
+    end
+    for _, sum in pairs(ore or {}) do
+      sum.x, sum.y = sum.x / sum.n, sum.y / sum.n
+    end
+    return ore
+  end
+
+  local function sweep(land, force, surface)
+    local dx, dy = spiral(land.next)
+    local cx, cy = land.cx + dx, land.cy + dy
+    local key = key_of(cx, cy)
+    if force.is_chunk_charted(surface, { cx, cy }) or force.is_chunk_requested_for_charting(surface, { cx, cy }) then
+      local area = { { cx * CHUNK, cy * CHUNK }, { (cx + 1) * CHUNK, (cy + 1) * CHUNK } }
+      land.nests[key] = read_nests(land, force, surface, cx, cy, area)
+      local known = land.ore[key]
+      if known == nil or game.tick - known.tick > play.look.ore_again then
+        land.ore[key] = { tick = game.tick, cx = cx, cy = cy, found = read_ore(surface, cx, cy, area) }
+        land.changed = true
+      end
+      if land.water == nil and surface.count_tiles_filtered{ area = area, name = { "water", "deepwater" }, limit = 1 } > 0 then
+        land.water = { x = cx * CHUNK + CHUNK / 2, y = cy * CHUNK + CHUNK / 2 }
+      end
+    else
+      land.nests[key] = nil
+      -- Unknown ground by eighths of the compass, 0 for north and on with the clock.
+      local eighth = math.floor((math.atan2(dx, -dy) / (2 * math.pi) * 8 + 8.5) % 8)
+      land.dark[eighth] = (land.dark[eighth] or 0) + 1
+    end
+    land.next = land.next + 1
+    if land.next >= (2 * play.look.chunks + 1) ^ 2 then
+      land.next, land.passes, land.known_dark, land.dark = 0, land.passes + 1, land.dark, {}
+      return true
+    end
+    return false
+  end
+
+  -- Chunks of one ore that touch, as one patch.
+  local function patches_of(land)
+    local patches, taken = {}, {}
+    for start, chunk in pairs(land.ore) do
+      for name in pairs(chunk.found or {}) do
+        if not taken[name .. start] then
+          local patch, queue = { name = name, amount = 0, n = 0, x = 0, y = 0, chunks = {} }, { start }
+          taken[name .. start] = true
+          while #queue > 0 do
+            local key = table.remove(queue)
+            local here = land.ore[key]
+            local sum = here.found[name]
+            patch.amount, patch.n, patch.x, patch.y = patch.amount + sum.amount, patch.n + sum.n, patch.x + sum.x * sum.n, patch.y + sum.y * sum.n
+            patch.chunks[key] = true
+            for ax = -1, 1 do
+              for ay = -1, 1 do
+                local near = key_of(here.cx + ax, here.cy + ay)
+                if land.ore[near] and land.ore[near].found and land.ore[near].found[name] and not taken[name .. near] then
+                  taken[name .. near] = true
+                  queue[#queue + 1] = near
+                end
+              end
+            end
+          end
+          patch.x, patch.y = patch.x / patch.n, patch.y / patch.n
+          patches[#patches + 1] = patch
+        end
+      end
+    end
+    return patches
+  end
+
+  -- The round ------------------------------------------------------------------------------------
+
+  local function rates(facts, force, surface)
+    local items, fluids = force.get_item_production_statistics(surface), force.get_fluid_production_statistics(surface)
+    facts.made, facts.total = {}, {}
+    for name in pairs(book.wanted) do
+      local is_fluid = book.is_fluid(name)
+      local flow = is_fluid and fluids or items
+      if is_fluid or prototypes.item[name] then
+        facts.made[name] = flow.get_flow_count{ name = name, category = "input", precision_index = defines.flow_precision_index.ten_minutes }
+        facts.total[name] = flow.get_input_count(name)
+      end
+    end
+  end
+
+  local function done_of(force)
+    local done = {}
+    for name, technology in pairs(force.technologies) do
+      if technology.researched then
+        done[name] = true
+      end
+    end
+    return done
+  end
+
+  local function finish(state, force, surface)
+    local facts, land = state.round.facts, state.land
+    rates(facts, force, surface)
+    facts.done = done_of(force)
+    facts.queue = {}
+    for i, technology in ipairs(force.research_queue) do
+      facts.queue[i] = type(technology) == "string" and technology or technology.name
+    end
+    facts.evolution = game.forces.enemy.get_evolution_factor(surface)
+    facts.enemies = not surface.peaceful_mode and not surface.no_enemies_mode
+    facts.rockets = force.rockets_launched
+    facts.tick = game.tick
+    facts.losses = {}
+    for _, loss in ipairs(state.losses) do
+      if game.tick - loss.tick <= play.safety.lost_minutes * 3600 then
+        facts.losses[#facts.losses + 1] = loss
+      end
+    end
+    if land.changed then
+      land.patches, land.changed = patches_of(land), false
+    end
+    facts.patches, facts.water, facts.surveyed = land.patches or {}, land.water, land.passes > 0
+    facts.dark = land.known_dark or land.dark
+    facts.nests = {}
+    for _, nest in pairs(land.nests) do
+      facts.nests[#facts.nests + 1] = nest
+    end
+    -- The sweep goes round the middle of the factory. It starts anew only when that has moved well away.
+    local n, sx, sy = 0, 0, 0
+    for _, cell in pairs(facts.cells) do
+      n, sx, sy = n + 1, sx + cell[1], sy + cell[2]
+    end
+    if n > 0 then
+      facts.middle = { x = (sx / n + 0.5) * CHUNK, y = (sy / n + 0.5) * CHUNK }
+      local cx, cy = math.floor(sx / n + 0.5), math.floor(sy / n + 0.5)
+      if math.max(math.abs(cx - land.cx), math.abs(cy - land.cy)) > 4 then
+        state.land = M.new_land(cx, cy)
+        state.land.ore, state.land.patches, state.land.passes, state.land.nests, state.land.known_dark = land.ore, land.patches, land.passes, {}, land.known_dark
+      end
+    else
+      facts.middle = { x = land.cx * CHUNK, y = land.cy * CHUNK }
+    end
+    state.round = nil
+    return facts
+  end
+
+  function M.new_land(cx, cy)
+    return { cx = cx, cy = cy, next = 0, passes = 0, ore = {}, nests = {}, dark = {} }
+  end
+
+  -- One tick's share of looking. Answers with the facts when a round is over.
+  function M.tick(state, force, surface)
+    local land = state.land
+    for _ = 1, land.passes == 0 and play.look.first_chunks or 1 do
+      if sweep(land, force, surface) then
+        break
+      end
+    end
+    local round = state.round
+    if round == nil then
+      if game.tick < state.look_at then
+        return nil
+      end
+      state.look_at = game.tick + play.look.every
+      state.round = { group = 1, i = 1, facts = new_facts(force) }
+      return nil
+    end
+    if round.group > #GROUPS then
+      return finish(state, force, surface)
+    end
+    if round.list == nil then
+      round.list, round.i = surface.find_entities_filtered{ type = GROUPS[round.group], force = force }, 1
+      return nil
+    end
+    local read, cost, budget = READERS[round.group], round.group == CHESTS and play.look.chest or 1, play.look.buildings
+    while budget > 0 and round.i <= #round.list do
+      local entity = round.list[round.i]
+      if entity.valid then
+        read(round.facts, entity)
+      end
+      round.i, budget = round.i + 1, budget - cost
+    end
+    if round.i > #round.list then
+      round.group, round.list = round.group + 1, nil
+    end
+    return nil
+  end
+
+  return M
+end

@@ -23,8 +23,8 @@ export function turn(plan: Plan[], quarters: number): Plan[] {
 }
 
 /**
- * Steam power, about a coal belt that runs east along y 0 and ends at 0,0 in a chest: the first boiler is fed from it, filled by hand, so that a
- * stop on the belt cannot stop everything. Boilers stand on both sides, numbered from the chest, each with two engines behind it. They are fed
+ * Steam power, about a coal belt that runs east along y 0 to a chest at 0,0: the first boiler is fed from it, and what lies in it, brought by
+ * the belt or by hand, keeps that one going when the belt stops. Boilers stand on both sides, numbered from the chest, each with two engines behind it. They are fed
  * by burner inserters, which take their own coal from the belt and need no power to begin again. Water comes in at the east end.
  */
 export const BOILERS = 5;
@@ -54,7 +54,9 @@ export function beltPoles(to: number): Plan[] {
   }
   return [...out, to].map((x) => small(x, -1));
 }
-export const coalBelt = (length: number): Plan[] => Array.from({ length }, (_, i) => ({ name: "transport-belt", x: -length + i, y: 0, direction: E }));
+export const coalBelt = (length: number): Plan[] => [
+  ...Array.from({ length: length - 1 }, (_, i): Plan => ({ name: "transport-belt", x: -length + i, y: 0, direction: E })), { name: "burner-inserter", x: -1, y: 0, direction: W, items: { coal: 2 } },
+];
 /** A gap with its pole, and west of it up to two drills on each side of the belt. */
 export const COAL_PITCH = 7;
 export const coalDrill = (gap: number, k: number, side: 1 | -1): Plan => ({ name: "electric-mining-drill", x: gap - 2 - 3 * k, y: 2 * side, direction: side === -1 ? S : N });

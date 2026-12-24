@@ -513,7 +513,7 @@ export class Factory {
 
   /** Brings iron ore, from chests where there is some and dug by hand where not, to furnaces that stand idle on the iron: the way out when no drill feeds them. */
   async ironByHand(count: number): Promise<void> {
-    const idle = this.#all.filter((e) => e.name.endsWith("furnace") && far(e, this.#iron) < 60 && (e.holds?.["iron-ore"] ?? 0) === 0).slice(0, 12);
+    const idle = this.#all.filter((e) => e.name.endsWith("furnace") && far(e, this.#iron) < 60 && e.recipe !== "copper-plate" && (e.holds?.["copper-ore"] ?? 0) + (e.holds?.["copper-plate"] ?? 0) + (e.holds?.stone ?? 0) === 0 && (e.holds?.["iron-ore"] ?? 0) === 0).slice(0, 12);
     if (idle.length === 0) {
       return;
     }
@@ -548,7 +548,7 @@ export class Factory {
       return;
     }
     await this.p.go(this.#coal, 12);
-    await this.p.gather("coal", Math.min(this.#all.some((e) => e.name === "electric-mining-drill") ? 200 : 60, Math.ceil(wanted - there)), 60);
+    await this.p.gather("coal", Math.min(60, Math.ceil(wanted - there)), 60);
     held.coal = await this.p.have("coal");
   }
 

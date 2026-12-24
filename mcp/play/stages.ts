@@ -66,17 +66,17 @@ export function stagesOf(parts: Record<string, Plan[]>, posts: Plan[][]): Stage[
 
   build("power", ["water", "engine", "lab poles"]);
   build("two labs");
-  out.push({ name: "nests near by", after: "gun-turret", reach: 150, kit: { "gun-turret": 10, "firearm-magazine": 150 } });
-  guns(0, 0.12, "electric-mining-drill");
   build("coal by hand");
+  guns(0, 0.12, "gun-turret");
+  out.push({ name: "nests near by", after: "gun-turret", reach: 150, kit: { "gun-turret": 10, "firearm-magazine": 150 } });
   build("iron 0");
   build("copper 0");
   build("four labs");
   build("coal belt");
   build("boiler 1");
   build("stone");
+  guns(0.12, 0.35, "electric-mining-drill");
   build("magazines");
-  guns(0.12, 0.35, "automation");
   build("iron 1");
   out.push({ name: "nests further off", after: "electric-mining-drill", reach: 230, kit: { "gun-turret": 16, "firearm-magazine": 350 } });
   build("gears and red");

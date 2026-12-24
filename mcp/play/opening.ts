@@ -26,14 +26,14 @@ async function byHand(p: Player, unit: Plan[], plates: number): Promise<void> {
   await p.take(furnace);
 }
 
-/** Plates in hand that pay for the first boiler with its engines, pump and pipes, and for the first labs. */
-const ENOUGH = { "iron-plate": 320, "copper-plate": 60 };
+/** The units that always go up, and the plates in hand that make more of them needless: they pay for the first boiler with its engines, pump and pipes. */
+const LEAST = 8, ENOUGH = { "iron-plate": 320, "copper-plate": 60 };
 
 /** Burner drills feeding furnaces, grown from their own plates; coal into chests. Goes on until all of it stands or there are plates enough for power. */
 export async function burners(p: Player, order: Plan[][]): Promise<void> {
-  for (const unit of order) {
+  for (const [i, unit] of order.entries()) {
     const has = await p.inventory();
-    if (Object.entries(ENOUGH).every(([plate, n]) => (has[plate] ?? 0) >= n)) {
+    if (i >= LEAST && Object.entries(ENOUGH).every(([plate, n]) => (has[plate] ?? 0) >= n)) {
       return;
     }
     const todo = p.missing(unit);

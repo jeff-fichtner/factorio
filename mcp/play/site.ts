@@ -410,7 +410,7 @@ function openingUnits(ground: Ground, fields: { iron: Patch; copper: Patch; coal
   ];
   const iron = row("i", fields.iron.box, 7, smelter, { x: 2, y: 0 }), copper = row("c", fields.copper.box, 3, smelter, { x: 2, y: 0 });
   const coal = row("k", fields.coal.box, 2, (x, y) => [[{ name: "iron-chest", x: x + 1.5, y: y - 0.5 }, { name: "burner-mining-drill", x, y, direction: E }]], { x: 0, y: 3 });
-  return [...iron.slice(0, 3), ...coal.slice(0, 1), ...iron.slice(3, 4), ...copper.slice(0, 1), ...coal.slice(1), ...iron.slice(4, 5), ...copper.slice(1, 2), ...iron.slice(5), ...copper.slice(2)];
+  return [...iron.slice(0, 3), ...copper.slice(0, 1), ...coal.slice(0, 1), ...iron.slice(3, 4), ...copper.slice(1, 2), ...coal.slice(1), ...iron.slice(4), ...copper.slice(2)];
 }
 
 /** A pipeline of one piece carries no further than this many tiles, along or across: past it a pump begins the next. */

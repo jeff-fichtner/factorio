@@ -321,7 +321,7 @@ async function step(): Promise<boolean> {
   // With hardly a plate left of iron or of copper, what makes it comes before all that takes it, but for the power it runs on.
   const starved = (f.stock(await p.inventory())["iron-plate"] ?? 0) < 400;
   const open = upTo.filter((s) => isOpen(s, done) && !isDone(s));
-  const bare = starved ? /^iron/ : (f.stock(await p.inventory())["copper-plate"] ?? 0) < 200 ? /^(coal|copper)/ : undefined;
+  const bare = starved ? /^(coal by hand|coal belt|boiler 1)$|^iron \d/ : (f.stock(await p.inventory())["copper-plate"] ?? 0) < 200 ? /^(coal|copper)/ : undefined;
   const stage = open[0]?.name === "power" || bare === undefined ? open[0] : open.find((s) => bare.test(s.name)) ?? open[0];
   const study = await f.study(done);
   if (await launch()) {
@@ -343,8 +343,11 @@ async function step(): Promise<boolean> {
     say(`back with ${brought} plates`);
     return false;
   }
+  // What is built next waits for some of it, so it goes on beside the building.
+  if (URGENT.has(study.current ?? "")) {
+    await scienceByHand(short, 5);
+  }
   let lacking: Items = {};
-  const all = [...p.standing.values()];
   const empty = emptyTurrets();
   if (empty > 0) {
     // A turret without rounds comes before anything else is built.
@@ -408,25 +411,14 @@ async function step(): Promise<boolean> {
     }
     f.keep = { "iron-plate": 200, "copper-plate": 100 };
   }
-  if (starved && lacking["iron-plate"] !== undefined && done.has("electric-mining-drill")) {
+  if (starved && lacking["iron-plate"] !== undefined && ![...p.standing.values()].some((e) => e.name.endsWith("mining-drill") && far(e, site.iron) < 60 && /working|low_power/.test(e.status ?? ""))) {
     await f.ironByHand(150);
     changed = p.tick;
   }
   ordered = Object.fromEntries(Object.entries(lacking).filter(([item]) => !/^(iron|copper)-plate$|^stone|^coal$|^wood$/.test(item)));
-  // Until machines make them, red and green science are made by hand, from what building leaves.
-  if (all.some((e) => e.name === "lab")) {
-    for (const pack of ["automation-science-pack", "logistic-science-pack"]) {
-      if ((short[pack] ?? 0) > 0 && !all.some((e) => e.recipe === pack)) {
-        // While something is being saved up for, only plates beyond it go into science.
-        const batch = { [pack]: 10 };
-        if (Object.keys(lacking).length > 0 && !URGENT.has(study.current ?? "")) {
-          continue;
-        }
-        if (Object.keys(await f.fetch(f.bill(batch, await p.inventory()))).length === 0) {
-          await p.craftOnTheWay(pack, 10);
-        }
-      }
-    }
+  // While something is being saved up for, only plates beyond it go into science.
+  if (Object.keys(lacking).length === 0 || URGENT.has(study.current ?? "")) {
+    await scienceByHand(short, 10);
   }
   const line = `${stage?.name ?? "all built"} lacking ${JSON.stringify(lacking)} | ${study.current ?? "no research"} ${study.progress.toFixed(2)}`;
   if (line !== told) {
@@ -440,6 +432,16 @@ async function step(): Promise<boolean> {
   }
   await p.wait(20);
   return false;
+}
+
+/** Until machines make them, red and green science are made by hand while the character does other things. */
+async function scienceByHand(short: Items, count: number): Promise<void> {
+  const all = [...p.standing.values()];
+  for (const pack of all.some((e) => e.name === "lab") ? ["automation-science-pack", "logistic-science-pack"] : []) {
+    if ((short[pack] ?? 0) > 0 && !all.some((e) => e.recipe === pack) && Object.keys(await f.fetch(f.bill({ [pack]: count }, await p.inventory()))).length === 0) {
+      await p.craftOnTheWay(pack, count);
+    }
+  }
 }
 
 let faults = 0;

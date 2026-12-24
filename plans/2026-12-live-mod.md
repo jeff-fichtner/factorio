@@ -114,7 +114,9 @@ unmodified. Nothing was put back. A window is refused by default since. What was
   linking their account; not tried.
 
 ## Step 7: a whole fair game, to the rocket
-Two runs, each fair from its first tick, on seed 1014 with default map settings and difficulty, biters on.
+Two runs, each under the fair rules from its first tick, on seed 1014 with default map settings and difficulty, biters on.
+**The second counts as a practice run, not a fair one** (Jeff, 2026-12-23): its plan was built on a practice game that had listed the whole map
+around the start. A fair game to the rocket is still to be played. `fair` in `library/records.jsonl` says only that the rules were on.
 
 ### The first run: stopped at 28h06, no rocket
 Branch `factorio-rocket`. Played by `mcp/play/`, headless, in `out/run` (not in git), on port 34377. The run is called
@@ -358,7 +360,7 @@ The throwaway reader and drive-test mods and the test client are in `out/`, not 
   the game's mods folder.
 - 2026-12-23: step 7: the first fair run stopped at 28h06 of 48, no rocket. Two reading tools added, `survey` and `terrain`; the
   opening book tells games apart by a name of their own.
-- 2026-12-23: step 7: the second fair run ended at 48h00, no rocket: the home iron ran out at 23h, and the outpost that replaced it came at 33h.
+- 2026-12-23: step 7: the second run, counted as practice, ended at 48h00, no rocket: the home iron ran out at 23h, and the outpost that replaced it came at 33h.
   `play/` can go back to an outpost for plates; `walk_to` has `straight`.
 - 2026-12-23: step 7: the review of both runs' scripts and tools. The outpost has tests, played in a game of its own. Live Link 0.4.0: a run
   notices when the mod's files change under it, `terrain` adds up only ore that is on the map, and a full bag ends mining and gathering.

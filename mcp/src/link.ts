@@ -29,7 +29,11 @@ export class Link {
     this.#port = port;
     this.#socket = dgram.createSocket("udp4");
     this.#socket.on("message", (message) => this.#receive(message));
-    this.#ready = new Promise((resolve) => this.#socket.bind(0, "127.0.0.1", () => resolve()));
+    this.#ready = new Promise((resolve) => this.#socket.bind(0, "127.0.0.1", () => {
+      // An answer comes as a burst of packets, and one lost loses all of it: room for the largest.
+      this.#socket.setRecvBufferSize(8 << 20);
+      resolve();
+    }));
   }
 
   /** Sends one request and waits for the whole answer. */

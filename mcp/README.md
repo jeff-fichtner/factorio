@@ -60,7 +60,7 @@ A server for the AI's own game is a second registration of the same files, with 
 `run` starts one with a name. While `fair` is on, everything a player could not do is refused: `lua`, `set`, any `call`
 that is not a reading method, instant builds, data-stage changes, acting through another character, and editing
 its save. Reading stays open. The run lives in the save, so it holds after a restart. Its record has what was refused,
-the deaths, what was done beyond a player before it began, and whether mods or prototypes changed under it;
+the deaths, what was done beyond a player before it began, and whether mods, the files of Live Link or prototypes changed under it;
 its start, loads and end are lines in the library's records. Outside a run nothing is refused.
 
 ## Tools
@@ -73,7 +73,8 @@ tools in place. The mod's own files come in with `restart_game`.
 - Events: `watch`, `unwatch`, `events`.
 - Seeing: `screenshot` (needs a game with a window).
 - Knowing where it stands: `state` (character, inventory, research, time), `find` (what is near, ore added up),
-  `inspect` (one entity: recipe, contents, power, what an inserter joins).
+  `inspect` (one entity: recipe, contents, power, what an inserter joins), `survey` (everything of yours that stands, in
+  short), `terrain` (an area drawn as characters, with its ore added up).
 - Acting as the player: `walk_to`, `mine`, `gather` (from nature, until the count), `craft`, `build`, `put`, `take`,
   `pick_up`, `configure` (recipe, filters, limits, requests), `rotate`, `research`, `launch_rocket`, `wait`, `task`,
   `cancel`. Reach, costs and recipes are the game's.
@@ -97,8 +98,21 @@ tools in place. The mod's own files come in with `restart_game`.
   `site` names the point (`entity` + `at`) that must be on a `resource` or a tile of a `tile_layer`.
 - `openings.json`: the opening book, each opening a list of steps (a build with its parameters, or a
   research).
-- `records.jsonl`: written by play. A line per build placed (the map's seed, the tick, what was placed and
+- `records.jsonl`: written by play. A line per build placed (the game's own name, the map's seed, the tick, what was placed and
   where, and the opening step it was), per outcome judged, and per research step seen done.
+
+## Playing a run by script
+`play/` holds scripts that play one map, seed 1014, with the same requests the tools send. Each needs `PLAY_SETTINGS`: the name of a
+settings file like `.env`, with a port and a data folder of its own. Coordinates are in `play/layout.ts` and `play/oil.ts`, the
+order of building in `play/stages.ts`.
+- `play.ts <real seconds> [last stage]` plays from bare hands to the launch, and goes on where the game stands when started again. It also needs
+  `PLAY_SAFE`: an existing folder that gets a copy of every save. One at a time: two would pull one character two ways.
+- On each round it fills turrets and fires, builds the first stage that is not standing whole, researches what the next stages
+  need, clears nests that settle close, and launches the rocket once it is ready.
+- Once purple science and medium poles are known, plates come from an outpost on the iron 620 tiles north-east (`outpost.ts`): whenever they run low at home the
+  character builds or repairs it, fills its fires, and carries a load back along a way that keeps off the nests (`way.ts`).
+- `tool.ts <tool> '<json>'` calls one tool of the server. `nests.ts` lists nests, `near.ts` enemies, `look.ts` buildings;
+  `goto.ts`, `place.ts`, `remove.ts` and `burners.ts` do one thing by hand.
 
 ## Checks
 `npm run check` type-checks and runs the tests, each file with a game and a data folder of its own, four at a

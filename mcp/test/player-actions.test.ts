@@ -54,6 +54,24 @@ describe("machines", () => {
     await assert.rejects(call("put", { entity: chest, items: { "steel-plate": 1 } }), /not enough in the inventory/);
   });
 
+  it("lists its buildings in short, and draws the ground they stand on", async () => {
+    await call("put", { entity: chest, items: { coal: 3 } });
+    const area = { left_top: { x: 0, y: -2 }, right_bottom: { x: 12, y: 3 } };
+    const { entities } = await call("survey", { area });
+    const seen = entities.map((e: { name: string; x: number; y: number; recipe?: string; holds?: unknown }) => [e.name, e.x, e.y, e.recipe, e.holds]).sort();
+    assert.deepEqual(seen, [["assembling-machine-1", 4.5, 0.5, "iron-gear-wheel", { "iron-plate": 10 }], ["wooden-chest", 7.5, 0.5, undefined, { coal: 3 }]]);
+    await lua('for x = 2, 10 do game.surfaces.nauvis.create_entity{ name = "iron-ore", amount = 7, position = { x + 0.5, 1.5 } } end');
+    const { rows, ore } = await call("terrain", { area });
+    assert.deepEqual(rows, ["............", "...BBB......", "...BBB.B....", "..iBBBiiiii.", "............"]);
+    assert.deepEqual(ore, { "iron-ore": 63 });
+    // A chunk of ore out of sight: made, and not on the map.
+    await lua('local s = game.surfaces.nauvis s.request_to_generate_chunks({ 2016, 16 }, 0) s.force_generate_chunk_requests() s.create_entity{ name = "iron-ore", amount = 7, position = { 2016.5, 16.5 } }');
+    const unseen = await call("terrain", { area: { left_top: { x: 2016, y: 16 }, right_bottom: { x: 2018, y: 17 } } });
+    assert.deepEqual([unseen.rows, unseen.ore], [["??"], undefined]);
+    await lua('for _, e in pairs(game.surfaces.nauvis.find_entities_filtered{ type = "resource", area = {{0, -2}, {12, 3}} }) do e.destroy() end');
+    await call("take", { entity: chest });
+  });
+
   it("joins two things with an inserter that carries from the first to the second", async () => {
     await call("build_inserter", { from: machine, to: chest });
     const inserter = await call("inspect", { position: { x: 6.5, y: 0.5 } });
@@ -202,6 +220,47 @@ describe("the body", () => {
     assert.equal(status, "done", JSON.stringify(detail));
     assert.ok(Math.hypot(detail.position.x - 30, detail.position.y - 50) <= 4.5, JSON.stringify(detail));
     await call("drive", { action: "leave" });
+  });
+
+  it("ends a walk that slides along an obstacle without getting nearer", async () => {
+    await go(-60, 60);
+    await lua('for x = -70, -50 do game.surfaces.nauvis.create_entity{name="stone-wall", position={x, 62}, force="player"} end');
+    const { task } = await call("walk_to", { position: { x: -40, y: 60 }, wait: 0 });
+    // The way is set by hand: a point inside the wall, a little to the side, so the body slides to and fro in front of it.
+    await lua(`storage.tasks[${task}].route = {{x=-59.93, y=62.5}} storage.tasks[${task}].next, storage.tasks[${task}].asked = 1, nil`);
+    await call("wait", { seconds: 10, speed: 20 });
+    const state = await lua(`local t = storage.tasks[${task}] return {status=t.status, reason=type(t.detail) == "table" and t.detail.reason or nil}`);
+    assert.deepEqual(state, { status: "failed", reason: "stuck" });
+  });
+
+  it("walks straight at a point without the pathfinder, and ends stuck at what blocks the way", async () => {
+    await go(-60, 40);
+    assert.equal((await call("walk_to", { position: { x: -56, y: 40 }, straight: true })).status, "done");
+    await lua('for y = 36, 44 do game.surfaces.nauvis.create_entity{name="stone-wall", position={-52.5, y}, force="player"} end');
+    const { status, detail } = await call("walk_to", { position: { x: -48, y: 40 }, straight: true });
+    assert.equal(status, "failed");
+    assert.equal(detail.reason, "stuck");
+    assert.ok(detail.position.x < -52, JSON.stringify(detail));
+  });
+
+  it("ends mining when the inventory has no room for what it gives", async () => {
+    await go(-60, 30);
+    await give({ "stone-wall": 1 });
+    const wall = await build("stone-wall", -58, 30);
+    await lua('storage.own.remove_item{name="stone-wall", count=100000} storage.own.insert{name="coal", count=100000}');
+    const { status, detail } = await call("mine", { entity: wall, wait: 5 });
+    await lua('for x = -64, -62 do game.surfaces.nauvis.create_entity{ name = "copper-ore", amount = 50, position = { x + 0.5, 30.5 } } end');
+    // A chest that is itself no trouble, with more in it than there is room for.
+    await lua('storage.own.remove_item{name="coal", count=50} storage.own.insert{name="iron-chest", count=1} local c = game.surfaces.nauvis.create_entity{ name="iron-chest", position={-58.5, 27.5}, force="player" } c.insert{name="iron-plate", count=500}');
+    const full = await call("mine", { position: { x: -58.5, y: 27.5 }, wait: 10 });
+    await lua('storage.own.remove_item{name="iron-chest", count=1} storage.own.insert{name="coal", count=100000}');
+    assert.equal(full.status, "failed", JSON.stringify(full));
+    assert.match(full.detail.reason, /no room in the inventory for what iron-chest holds/);
+    const { gained, problems } = await call("gather", { item: "copper-ore", count: 5, radius: 10, wait: 20 });
+    await lua('storage.own.remove_item{name="coal", count=100000}');
+    assert.deepEqual([gained, problems], [0, ["no room in the inventory for copper-ore"]]);
+    assert.equal(status, "failed", JSON.stringify(detail));
+    assert.match(detail.reason, /no room in the inventory for stone-wall/);
   });
 
   it("picks up what lies on the ground", async () => {

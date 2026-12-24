@@ -217,6 +217,11 @@ describe("a fair run", () => {
     const run = await call("run", { action: "status" });
     assert.deepEqual([run.fair, run.refused.lua, run.refused.set, run.refused.call, run.refused.place], [true, 1, 1, 1, 1]);
     assert.equal(run.changed[0].now.data_change_codes.early, "local a = 2");
+    // The same version of the mod with another file in it.
+    writeFileSync(join(data, "mods", "live-link", "extra.lua"), "-- another\n");
+    const again = await call("run", { action: "status" });
+    assert.equal(again.changed.at(-1).mod_files, again.mod_files);
+    assert.notEqual(again.mod_files, run.mod_files);
     assert.ok(run.before.beyond_a_player.lua > 0, "what was done before the run is on its record");
     await assert.rejects(call("lua", { code: "return 1" }), /played fairly/);
   });
@@ -268,5 +273,25 @@ describe("a save's file", () => {
   it("is refused where its new script does not load, and nothing is written", async () => {
     await assert.rejects(call("edit_save", { save: "first", as: "broken", parts: { "control.lua": "this is not Lua" } }), /does not load/);
     assert.equal(existsSync(join(data, "saves", "broken.zip")), false);
+  });
+});
+
+describe("the opening book, over several games", () => {
+  it("keeps the steps of two new games on one map apart, and knows each again when it is loaded", async () => {
+    const state = (await call("game_status")).state;
+    if (state === "running") {
+      await call("stop_game", { discard: true });
+    }
+    const next = async () => (await call("book", { action: "next" })).step;
+    await call("new_game", { name: "map-one", window: false, seed: 4242 });
+    await call("place_build", { build: "burner-coal-pair", mode: "instant", radius: 400, opening: "burner-start", step: 0 });
+    assert.equal(await next(), 1);
+    await call("stop_game", { save_as: "map-one" });
+    await call("new_game", { name: "map-two", window: false, seed: 4242 });
+    assert.equal(await next(), 0);
+    await call("load_game", { save: "map-one", window: false, discard: true });
+    assert.equal(await next(), 1);
+    const runs = (await call("book", { action: "list" })).openings[0].runs;
+    assert.deepEqual(runs.map((r: { seed: number; done: number }) => [r.seed, r.done]), [[4242, 1]]);
   });
 });

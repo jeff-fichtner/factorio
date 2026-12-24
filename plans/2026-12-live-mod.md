@@ -113,6 +113,160 @@ unmodified. Nothing was put back. A window is refused by default since. What was
 - The version of the game from factorio.com has no Steam in it. Steam owners are said to get it by
   linking their account; not tried.
 
+## Step 7: a whole fair game, to the rocket
+Two runs, each under the fair rules from its first tick, on seed 1014 with default map settings and difficulty, biters on.
+**The second counts as a practice run, not a fair one** (Jeff, 2026-12-23): its plan was built on a practice game that had listed the whole map
+around the start. A fair game to the rocket is still to be played. `fair` in `library/records.jsonl` says only that the rules were on.
+
+### The first run: stopped at 28h06, no rocket
+Branch `factorio-rocket`. Played by `mcp/play/`, headless, in `out/run` (not in git), on port 34377. The run is called
+"rocket", game id `d80d7141`, started 2026-12-23. It ends with the rocket or at 48 hours of game time (tick 10,368,000).
+
+**Seed 1014**, default map settings and difficulty, biters on. Chosen before the run from previews of seeds 1000 to 1031, for
+iron, copper, coal, stone and water within 80 tiles of the start.
+
+Stopped on 2026-12-23 at tick 6,076,110. Why there was no rocket: the base was razed three times by biters, about ten hours went to
+faults in the scripts that played it, and at 28h06 it had no oil and no blue science, too far from a rocket for the 20 hours left.
+It had 69 deaths and evolution stood at 0.35. It cannot be resumed: its saves were lost after it was stopped, when the driver session
+closed that worker and its worktree with them was deleted. The logs of its scripts went with them. What is left of it is in git: this
+account and timeline, its scripts as they stood at the end (commit `6b2dfcb`), and two lines of record, its start and its one load. It has no
+line for its end, because it was stopped from outside.
+
+### What was learned
+- **Quiet first.** With one boiler, four labs, five burner drills and science made by hand, nothing attacked from 17h03 to 22h36.
+  Damage 1 and 2 and fire rate 1 came in that time. It should have been the opening.
+- Medium biters take 4 off every bullet. A basic one does about 1; with damage 2 in a turret, about 4.
+- A turret without magazines is lost, and what it guarded with it. Nothing is built while one is empty.
+- Nests that grow near the base are cleared by carrying turrets forward. It costs about 100 magazines a nest.
+- One life can lead biters away from the place of return, so that the next can run for the bag.
+- Ore dug by hand from the edge of a patch leaves places where a drill cannot stand.
+
+### Timeline
+| Game time | What |
+|---|---|
+| 0h28 | First burner drills and furnaces |
+| 0h48 | Steam power, a lab, automation researched |
+| 1h00 | First attack, no turrets: base lost |
+| 2h02 to 5h06 | Five nests cleared with turrets |
+| 5h40 | 39 smelters, 4 boilers, 32 turrets |
+| 5h46 | All of it razed: most turrets had no ammunition |
+| 6h28 to 10h00 | Lost: a script waited on after the character died |
+| 11h00 to 13h26 | Nests cleared at (72, -23), (-112, -58), (16, 42) on the iron field, most of (-153, 85) |
+| 14h16 to 15h46 | Lost: the loop waited for one copper plate, its fires out of coal |
+| 16h08 to 16h51 | Base rebuilt with guards, 4 labs; razed by 16h58 by medium biters |
+| 17h03 to 22h36 | Quiet stage: damage 2, fire rate 1, steel, heavy armour, green science, military 2 |
+| 24h33 | Base stands under 16 loaded turrets |
+| 25h23 | 36 loaded turrets, 8 labs, red science by machine |
+| 22h55 to 26h00 | No copper: a wrong check in the script left out every new drill |
+| 26h12 | Attack takes half the turrets, short of magazines through a fault in the script |
+| 28h06 | Handed over |
+
+### Loads
+One, at tick 7,914 (2 minutes in), to bring new reading tools of the mod into the game. None to undo a loss. Both lines are in
+`library/records.jsonl`.
+
+### Refused, and not worked around
+Nothing the fair run refuses was used: no `lua`, no `set`, no instant builds.
+
+### The second run: the plan, written before its first tick
+Same seed and rules, 48 hours of its own. Played by `mcp/play/play.ts` in `out/run` on port 34391. The map is known from the first run and from
+practice games, which are not fair runs and do not count.
+
+What the map gives: open desert without trees, so pollution spreads far. Five spawners stand within 200 tiles, all to the north (two at
+40,-160, two at -80,-200, one at 160,-120), four more at 280,-40, and none to the south or west within 350. The nests that razed the first run's base had settled from these. So they go
+first, while only small biters live there.
+
+What the rocket takes, worked out from the game's recipes, science included: 250,000 iron ore, 190,000 copper ore, 20,000 stone, 19,000 coal, 440,000
+petroleum gas; 5,960 red, 5,785 green, 3,350 blue, 1,600 purple and 1,000 yellow science, 62 lab-hours; 22,500 steel, 76,000 electronic,
+14,100 advanced and 1,900 processing units, 2,000 low density structures, 1,000 rocket fuel. The patches hold 361,000 iron and 278,000 copper: enough, not to be wasted.
+
+| By | Stage | Machines |
+|---|---|---|
+| 0h16 | Quiet start: plates by burner | 11 burner drills, 9 furnaces |
+| 0h30 | Steam, two labs, turrets and bullets researched | 1 boiler, 2 engines |
+| 0h50 | The three nests to the north cleared with ten turrets carried forward | |
+| 1h30 | Electric mining; magazines on a belt along the north, with a burner inserter at each turret | 16 iron, 6 copper, 5 stone drills; 12 turrets on the belt |
+| 2h00 | The nest at 280,-40 cleared; red science by machine | 4 red, 3 gear assemblers, 3 boilers |
+| 3h00 | Green science; the belt round all sides (430 tiles, 63 turrets) | 5 green, 8 labs, 5 steel furnaces |
+| 4h00 | Military science for damage and fire rate 3 and 4; piercing rounds on the belt | 2 military |
+| 6h00 | Oil from three wells, plastic, sulfur | 3 refineries, 7 chemical plants, 5 boilers |
+| 7h00 | Blue science | 3 blue, 6 advanced circuit, 4 engine assemblers, 16 labs |
+| 11h00 | Cracking, purple and yellow science | 2 processing unit, 3 low density assemblers, 8 boilers |
+| 16h00 | Silo researched and built (1,000 steel, 1,000 concrete, 200 processing units, 200 electric engines) | 1 silo |
+| 20h00 | 100 rocket parts, launch | |
+
+### The second run: 48 hours, no rocket
+It started on 2026-12-23 at 05:55 as "rocket-2" (seed 1014, default settings, biters on, fair) and ended at 48h00 the same morning, with
+the silo's research at 29% and no silo built. The character died 99 times, 80 of them after 22h. 64 technologies were researched, among them all the silo waits
+for. The run's record in `library/records.jsonl` has its start, its one load and its end; nothing was refused.
+
+Why it did not get there:
+- **The home iron ran out at about 23h.** The patch holds 361,000 ore. What was lost and built again in three razings ate what the plan had to spare.
+- **The west was open at 10h.** A nest at (-160, 70), settled during the run, broke through and took ore, boilers and circuits. The rebuild took until 17h.
+- **Nests settled at the walls** from about 26h (36,-60; 0,130; -100,-10) while the script sent kits out only from plenty, so the lines wore down.
+- **The way out came too late.** Iron was looked for from 25h and found at 32h50, 620 tiles north-east. The outpost there gave 5,600 plates in one trip, but by
+  then the base had to be raised once more, and copper, oil and power were gone.
+
+| Game time | What |
+|---|---|
+| 0h16 | Steam power; two labs 0h27 |
+| 0h42 to 1h44 | The four nest groups known to the north and east cleared |
+| 1h20 to 2h58 | Magazines on a belt round all four sides |
+| 3h25 | Steel; oil wells and refineries 4h24 to 4h33 |
+| 5h06 | Blue science built; 16 labs 5h12 |
+| 7h24 to 8h00 | Purple science, processing units, yellow science |
+| 8h33 | Rocket fuel |
+| 10h to 11h | The attack from the west: ore, coal, boilers and circuits lost; the nest cleared at 10h56 |
+| 12h47 to 17h36 | Rebuilt, the oil side last |
+| about 22h | The silo's research begins |
+| 22h49 | The scouting walk to the north-west, told below |
+| 25h02 to 32h | Four radars chart 448 tiles each way: no iron but the home patch |
+| 26h to 33h | The lines fall for lack of plates; boilers and engines lost by 33h |
+| 32h50 | Iron found on a walk round the base: 8.5 million at (478, -400) |
+| 33h08 | An outpost of 16 electric drills stands there; it gives plates from 33h52 |
+| 35h46 | The first load home: 5,600 plates |
+| 36h to 38h | Loads lost: the first in a raid on the nest west of the base, the next ones on a way home that led through a nest |
+| 40h47 | The nest west of the base cleared, 16 structures |
+| 42h to 46h37 | The outpost razed in part and repaired; no copper at home |
+| 48h00 | The end |
+
+**Loads: one**, at 32h45 (tick 7,075,999). The character stood wedged against a cliff, where no path could start. `walk_to` got `straight` for that, and
+the game was saved, stopped and started on that same save to take the mod in. Nothing was undone by it.
+
+**The run's own record does not show the change of the mod at 32h45**: it goes by the mod's version, which had stayed the same. Since then it goes by
+the mod's files too.
+
+**What practice knew by `lua`, and the run used.** Before the counted run, a practice game made the map for about 550 tiles round the start and listed
+with `lua`, which the counted run refuses, every nest, the oil wells and how much ore the home patches hold. The plan above was built on that: the places of
+the four nest groups cleared by 1h44, the three wells to the tile, the 361,000 iron ore. So the run looked for neither nests nor oil in its opening. The first run never
+got as far as oil. The new-game preview shows a player ore, oil and nests of a seed too, but not to the tile and not the amounts.
+
+**What the reading tools show.** The run's `find` also answers for ground that has been made and is not on the map yet, and for nests and biters now standing
+where nobody looks; a player sees the last state charted. The scripts looked for nests round the base that way. At the end of the run one made piece of ground
+was not on the map, so it told of little beyond the map, but it told of nests sooner than a player would have known.
+
+**A walk that practice knowledge steered.** At 22h49 the character was sent north-west, to (-265, -300), towards an iron patch near (-384, -448).
+That patch was known only because a practice game had generated the wider map with `lua`, which the counted run refuses. The first run never saw
+it. The walk was broken off before it got there and nothing there was used. It took about two minutes of the game, and may have drawn biters home. The iron that was used was found by the run's
+own walk in a circle about 560 tiles out. It began at 32h41 in the south, went round by the west and stuck at a cliff at (-539, -287), where the one load came from.
+After a death it began again from home, in the east at 32h48, and saw the iron in the north-east at 32h50. Neither half reached that patch. That there was iron
+somewhere beyond the radars' reach was no news to the player, though, and may have made the search start sooner than it would have.
+
+### What a third run would do differently
+1. Know only what a player may: a seed nobody has looked into with `lua`, or this one with all of that owned up to before its first tick.
+2. Prove the scripts from an empty start before the first tick. The radar stage, added during the second run, kept a new game from ever building its labs.
+3. Radars at 3h, and the search for more iron then, not at 25h.
+4. The outpost at 8h, while the base is whole. It hangs on medium poles, which are researched before purple science now.
+5. Turrets on the west before 10h, and a nest at the walls cleared the hour it settles, from a kit kept for that.
+6. Ore put by for concrete: 1,000 of it for the silo take 100 iron ore, which no stage brings.
+7. Saves and logs copied out of the worktree from the first minute, so that no clean-up can take them.
+
+The second run's saves, logs, records and the Steam folder's checksums are in `C:/dev/games/factorio/out/runs/rocket-2/`; `rocket-2-end-48h00.zip` is the end.
+
+Rules the scripts keep, each from a fault of the first run: every step starts by asking whether the character lives, fills turrets and fires
+before anything else, and has a limit; stages know from the game's data which technologies they wait for; nests within 210 tiles are
+looked for every quarter of an hour; a test proves offline that every machine of the plan has power.
+
 ## The guide, once built on top
 Decided by Jeff on 2026-12-21: a guide follows science, then safety, then the rocket.
 1. Science: keep the current research supplied; each step is what to set up so its packs get made.
@@ -204,3 +358,9 @@ The throwaway reader and drive-test mods and the test client are in `out/`, not 
   smelted, crafted, built steam power, a lab and an assembler, researched automation), saved, stopped, started again and
   went on, in 40 s. 82 tests pass. The one windowed run changed Jeff's Steam Cloud. Live Link 0.3.0, not yet copied into
   the game's mods folder.
+- 2026-12-23: step 7: the first fair run stopped at 28h06 of 48, no rocket. Two reading tools added, `survey` and `terrain`; the
+  opening book tells games apart by a name of their own.
+- 2026-12-23: step 7: the second run, counted as practice, ended at 48h00, no rocket: the home iron ran out at 23h, and the outpost that replaced it came at 33h.
+  `play/` can go back to an outpost for plates; `walk_to` has `straight`.
+- 2026-12-23: step 7: the review of both runs' scripts and tools. The outpost has tests, played in a game of its own. Live Link 0.4.0: a run
+  notices when the mod's files change under it, `terrain` adds up only ore that is on the map, and a full bag ends mining and gathering.

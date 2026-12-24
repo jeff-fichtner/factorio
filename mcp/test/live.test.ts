@@ -26,7 +26,7 @@ describe("reading and changing anything", () => {
   it("answers a ping with the protocol and the tick", async () => {
     const answer = (await link.request("ping")) as { protocol: string; tick: number; version: string };
     assert.equal(answer.protocol, "LL1");
-    assert.equal(answer.version, "0.3.0");
+    assert.equal(answer.version, "0.4.0");
     assert.ok(answer.tick > 0);
   });
 
@@ -85,6 +85,12 @@ describe("acting as the player", () => {
     assert.equal(await lua('game.players[1].get_item_count("small-electric-pole")'), before - 1);
   });
 
+  it("says that what it was to walk to is gone", async () => {
+    const chest = (await lua('local p = game.players[1].position return game.surfaces.nauvis.create_entity{name="iron-chest", position={p.x + 6, p.y + 6}, force="player"}')) as Obj;
+    await lua(`h(${chest.$handle}).destroy()`);
+    await assert.rejects(link.request("walk_to", { character, position: { $handle: chest.$handle } }), (e: Error) => e instanceof GameError && /the entity is gone/.test(e.message));
+  });
+
   it("places a ghost at no cost", async () => {
     const at = (await lua("game.players[1].position")) as { x: number; y: number };
     const answer = (await link.request("build", { item: "stone-furnace", position: { x: at.x - 4, y: at.y - 4 }, ghost: true })) as { ghost: Obj };
@@ -101,6 +107,7 @@ describe("acting as the player", () => {
     const { task } = (await link.request("walk_to", { character, position: goal })) as { task: number };
     const state = await until(task, 20_000);
     assert.equal(state.status, "done", JSON.stringify(state));
+    assert.ok(state.seconds >= 0 && state.seconds < 20, JSON.stringify(state));
     const now = (await lua(`h(${character.$handle}).position`)) as { x: number; y: number };
     assert.ok(Math.hypot(now.x - goal.x, now.y - goal.y) <= 1.5, JSON.stringify(now));
   });
@@ -143,8 +150,8 @@ describe("the MCP server", () => {
         "api", "blueprint", "book", "build", "build_ghosts", "build_inserter", "build_status", "builds", "call", "cancel", "configure", "copy_save", "craft",
         "data_stage", "drive", "edit_save", "equip", "events", "fight", "find", "fit_build", "game_status", "gather", "get", "inspect", "launch_rocket",
         "lay", "load_game", "lua", "mine", "new_game", "pick_up", "ping", "place_build", "put", "read_save", "release", "reload", "repair", "research",
-        "restart_game", "rotate", "run", "save_build", "save_game", "saves", "screenshot", "set", "speed", "start_game", "state", "stop_game", "take",
-        "task", "unwatch", "use_item", "wait", "walk_to", "watch",
+        "restart_game", "rotate", "run", "save_build", "save_game", "saves", "screenshot", "set", "speed", "start_game", "state", "stop_game", "survey", "take",
+        "task", "terrain", "unwatch", "use_item", "wait", "walk_to", "watch",
       ]);
       const ping = (await client.callTool({ name: "ping", arguments: {} })) as { content: { text: string }[] };
       assert.match(ping.content[0]!.text, /"protocol": "LL1"/);
@@ -165,10 +172,10 @@ describe("the MCP server", () => {
   });
 });
 
-async function until(task: number, timeoutMs: number): Promise<{ status: string; detail?: unknown }> {
+async function until(task: number, timeoutMs: number): Promise<{ status: string; seconds: number; detail?: unknown }> {
   const end = Date.now() + timeoutMs;
   for (;;) {
-    const state = (await link.request("task", { task })) as { status: string; detail?: unknown };
+    const state = (await link.request("task", { task })) as { status: string; seconds: number; detail?: unknown };
     if (state.status !== "running" || Date.now() > end) {
       return state;
     }

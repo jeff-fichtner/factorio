@@ -216,6 +216,9 @@ end
 local function position_of(v)
   local object = resolve(v)
   if object_name(object) ~= nil then
+    if not object.valid then
+      error("the entity is gone")
+    end
     return object.position
   end
   return object
@@ -305,37 +308,42 @@ link.ask_path = function(task, body, goal, radius)
     entity_to_ignore = body,
     pathfind_flags = { cache = false },
   }
-  task.next = 1
+  task.next, task.nearest, task.stuck = 1, nil, 0
   task.asked = { id = request, body = body, goal = goal, radius = radius, tick = game.tick }
   storage.path_requests[request] = task.id
 end
 
 -- One tick of walking along task.route: "walking", "there" or "stuck".
+-- Stuck is a second without getting nearer to the waypoint: a body can slide along what blocks it and never stand still.
 link.follow = function(task, body)
   local here = body.position
   local waypoint = task.route[task.next]
   while waypoint ~= nil and distance(here, waypoint) < 0.25 do
     task.next = task.next + 1
     waypoint = task.route[task.next]
+    task.nearest = nil
   end
+  local state = "walking"
   if waypoint == nil then
-    body.walking_state = { walking = false, direction = defines.direction.north }
-    task.stuck, task.last = 0, nil
-    return "there"
-  end
-  if task.last ~= nil and distance(here, task.last) < 0.001 then
-    task.stuck = (task.stuck or 0) + 1
-    if task.stuck > 60 then
-      body.walking_state = { walking = false, direction = defines.direction.north }
-      task.stuck, task.last = 0, nil
-      return "stuck"
-    end
+    state = "there"
   else
-    task.stuck = 0
+    local left = distance(here, waypoint)
+    if task.nearest == nil or left < task.nearest - 0.01 then
+      task.nearest, task.stuck = left, 0
+    else
+      task.stuck = task.stuck + 1
+      if task.stuck > 60 then
+        state = "stuck"
+      end
+    end
   end
-  task.last = here
-  body.walking_state = { walking = true, direction = direction_to(here, waypoint) }
-  return "walking"
+  if state == "walking" then
+    body.walking_state = { walking = true, direction = direction_to(here, waypoint) }
+  else
+    body.walking_state = { walking = false, direction = defines.direction.north }
+    task.nearest, task.stuck = nil, 0
+  end
+  return state
 end
 
 STEP.walk = function(task, body)
@@ -373,6 +381,11 @@ STEP.mine = function(task, player)
     finish_mining(task, player, "failed", { reason = "out of reach", position = entity.position })
     return
   end
+  -- With no room for it the game mines on for ever and gives nothing.
+  if task.product ~= nil and not player.can_insert{ name = task.product } then
+    finish_mining(task, player, "failed", { reason = "no room in the inventory for " .. task.product, gained = player.get_item_count(task.product) - task.before })
+    return
+  end
   -- Mining takes what is on top at the spot: a building standing on the ore would be mined instead.
   -- The selection itself is not compared, because in a game with a window the mouse moves it too.
   if entity.type == "resource" then
@@ -382,6 +395,15 @@ STEP.mine = function(task, player)
         return
       end
     end
+  end
+  -- A chest whose contents do not fit is worked to the end and stays: the work begins again with nothing gained.
+  if entity.type ~= "resource" then
+    local progress = player.character_mining_progress
+    if task.progress ~= nil and progress < task.progress - 0.5 then
+      finish_mining(task, player, "failed", { reason = "no room in the inventory for what " .. entity.name .. " holds" })
+      return
+    end
+    task.progress = progress
   end
   player.update_selected_entity(entity.position)
   player.mining_state = { mining = true, position = entity.position }
@@ -537,7 +559,12 @@ OPS.walk_to = function(request)
   end
   local task = new_task("walk", character)
   task.goal = position_of(request.position)
-  link.ask_path(task, character, task.goal, request.radius or 1)
+  if request.straight then
+    -- As with the arrow keys: for a body that stands where the pathfinder finds no way to start, such as against a cliff.
+    task.route, task.next, task.stuck = { task.goal }, 1, 0
+  else
+    link.ask_path(task, character, task.goal, request.radius or 1)
+  end
   return { task = task.id }
 end
 
@@ -851,7 +878,7 @@ OPS.situation = function(request)
     asked[name] = tech.researched
   end
   return {
-    seed = surface.map_gen_settings.seed, surface = surface.name, tick = game.tick,
+    game = link.game_name(request), seed = surface.map_gen_settings.seed, surface = surface.name, tick = game.tick,
     researched = researched, research = force.current_research and force.current_research.name or nil,
     evolution = game.forces.enemy.get_evolution_factor(surface), position = player.position, technologies = asked,
     run = storage.run and { name = storage.run.name, fair = storage.run.fair } or nil,
@@ -1027,7 +1054,7 @@ OPS.task = function(request)
   if task == nil then
     error("no task " .. tostring(request.task))
   end
-  return { id = task.id, kind = task.kind, status = task.status, detail = describe(task.detail, 2) }
+  return { id = task.id, kind = task.kind, status = task.status, seconds = math.floor(((task.finished_tick or game.tick) - task.started_tick) / 60), detail = describe(task.detail, 2) }
 end
 
 OPS.cancel = function(request)

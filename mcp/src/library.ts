@@ -36,10 +36,10 @@ export interface Opening { name: string; goal: string; steps: Step[] }
 
 /** A line of records.jsonl: a build placed, how one turned out, a moment of a run, or a research step seen done. */
 export type PlayRecord =
-  | { kind: "build"; id: string; at: string; seed: number; surface: string; tick: number; build: string; params: Record<string, string | number>; mode: string; anchor: Point; rotation: number; entities: { name: string; position: Point }[]; situation: unknown; opening?: string; step?: number; stopped?: string }
+  | { kind: "build"; id: string; at: string; game: string; seed: number; surface: string; tick: number; build: string; params: Record<string, string | number>; mode: string; anchor: Point; rotation: number; entities: { name: string; position: Point }[]; situation: unknown; opening?: string; step?: number; stopped?: string }
   | { kind: "outcome"; id: string; at: string; tick: number; minutes: number; entities: number; working: number; statuses: Record<string, number>; products_finished: number; per_minute: number }
-  | { kind: "run"; event: "started" | "loaded" | "ended"; at: string; seed: number; tick: number; name: string; fair: boolean }
-  | { kind: "step"; at: string; seed: number; tick: number; opening: string; step: number; research: string };
+  | { kind: "run"; event: "started" | "loaded" | "ended"; at: string; game: string; seed: number; tick: number; name: string; fair: boolean }
+  | { kind: "step"; at: string; game: string; seed: number; tick: number; opening: string; step: number; research: string };
 
 /** Standard builds, the opening book and the records of play, all kept as files in one folder. */
 export class Library {
@@ -172,14 +172,14 @@ export function cost(entities: (LayoutEntity & { item?: string })[]): Record<str
   return total;
 }
 
-export interface OpeningRun { seed: number; done: number; finishedTick?: number }
+export interface OpeningRun { game: string; seed: number; done: number; finishedTick?: number }
 export interface RankedOpening extends Opening { runs: OpeningRun[]; best?: number }
 
-/** Which steps of an opening a map (by seed) has done: a build placed for it, or a research seen done. */
-export function stepsDone(records: PlayRecord[], opening: string, seed: number): Map<number, number> {
+/** Which steps of an opening a game has done: a build placed for it, or a research seen done. */
+export function stepsDone(records: PlayRecord[], opening: string, game: string): Map<number, number> {
   const done = new Map<number, number>();
   for (const r of records) {
-    if ((r.kind === "build" || r.kind === "step") && r.opening === opening && r.seed === seed && r.step !== undefined && !done.has(r.step)) {
+    if ((r.kind === "build" || r.kind === "step") && r.opening === opening && r.game === game && r.step !== undefined && !done.has(r.step)) {
       done.set(r.step, r.tick);
     }
   }
@@ -189,15 +189,15 @@ export function stepsDone(records: PlayRecord[], opening: string, seed: number):
 /** The openings, best first: those finished in the fewest ticks, then the unfinished in the book's order. */
 export function rank(openings: Opening[], records: PlayRecord[]): RankedOpening[] {
   const ranked = openings.map((o): RankedOpening => {
-    const seeds = new Set<number>();
+    const games = new Map<string, number>();
     for (const r of records) {
       if ((r.kind === "build" || r.kind === "step") && r.opening === o.name) {
-        seeds.add(r.seed);
+        games.set(r.game, r.seed);
       }
     }
-    const runs = [...seeds].map((seed): OpeningRun => {
-      const done = stepsDone(records, o.name, seed);
-      const run: OpeningRun = { seed, done: done.size };
+    const runs = [...games].map(([game, seed]): OpeningRun => {
+      const done = stepsDone(records, o.name, game);
+      const run: OpeningRun = { game, seed, done: done.size };
       if (done.size === o.steps.length) {
         run.finishedTick = Math.max(...done.values());
       }

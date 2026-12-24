@@ -60,6 +60,10 @@ return function(play)
     return prototypes.fluid[item] ~= nil
   end
 
+  function M.electric(machine)
+    return prototypes.entity[machine].electric_energy_source_prototype ~= nil
+  end
+
   -- Crafts a minute of one machine.
   function M.crafts(machine, energy)
     return prototypes.entity[machine].get_crafting_speed() * MINUTE / energy

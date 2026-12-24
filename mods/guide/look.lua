@@ -1,21 +1,13 @@
 -- Reads the factory and the map, a little each tick, into plain facts for steps.lua. It reads what a player could see: the player's own
 -- buildings, ground that is on the map, and nests the way the map draws them. It changes nothing in the game.
 --
--- Two readings go on side by side. A round reads every building that makes, powers, stores or defends something, a few a tick. The sweep
--- goes over the ground in a widening square round the factory, a chunk a tick, for ore, water and nests.
+-- Two readings go on side by side. The sweep goes over the ground in a widening square round the factory, a chunk a tick, for ore, water,
+-- nests and chunks with buildings. A round visits each chunk known to have buildings and reads those that make, power, store or defend
+-- something, a few a tick. Nothing searches the whole map at once: on a grown factory that takes milliseconds.
 return function(play, book)
   local M = {}
   local STATUS = defines.entity_status
   local CHUNK = 32
-
-  local GROUPS = {
-    { "assembling-machine", "furnace" },
-    { "mining-drill" },
-    { "lab" },
-    { "boiler", "generator", "solar-panel", "offshore-pump", "rocket-silo", "radar" },
-    { "ammo-turret", "electric-turret", "fluid-turret" },
-    { "container", "logistic-container" },
-  }
 
   local NO_POWER = { [STATUS.no_power] = true, [STATUS.not_plugged_in_electric_network] = true }
   local STARVED = {
@@ -208,8 +200,17 @@ return function(play, book)
     end
   end
 
-  local READERS = { read_machine, read_drill, read_lab, read_utility, read_turret, read_chest }
-  local CHESTS = #GROUPS
+  local READERS = {
+    ["assembling-machine"] = read_machine, ["furnace"] = read_machine, ["mining-drill"] = read_drill, ["lab"] = read_lab,
+    ["boiler"] = read_utility, ["generator"] = read_utility, ["solar-panel"] = read_utility, ["offshore-pump"] = read_utility,
+    ["rocket-silo"] = read_utility, ["radar"] = read_utility,
+    ["ammo-turret"] = read_turret, ["electric-turret"] = read_turret, ["fluid-turret"] = read_turret,
+    ["container"] = read_chest, ["logistic-container"] = read_chest,
+  }
+  M.kinds = {}
+  for kind in pairs(READERS) do
+    M.kinds[#M.kinds + 1] = kind
+  end
 
   local function research_of(force)
     local current = force.current_research
@@ -221,6 +222,19 @@ return function(play, book)
       research.packs[#research.packs + 1] = { name = one.name, amount = one.amount }
     end
     return research
+  end
+
+  -- What the player carries. One factory has one guide, so with several players it is the first one's bag.
+  local function bag_of()
+    local bag = {}
+    for _, player in pairs(game.connected_players) do
+      local inventory = player.get_main_inventory()
+      for _, one in pairs(inventory and inventory.get_contents() or {}) do
+        bag[one.name] = (bag[one.name] or 0) + one.count
+      end
+      break
+    end
+    return bag
   end
 
   local function new_facts(force)
@@ -311,12 +325,26 @@ return function(play, book)
     return ore
   end
 
-  local function sweep(land, force, surface)
+  local function area_of(cx, cy)
+    return { { cx * CHUNK, cy * CHUNK }, { (cx + 1) * CHUNK, (cy + 1) * CHUNK } }
+  end
+
+  -- Remembers that a building stands in a chunk, so that rounds go there.
+  function M.built(state, position)
+    local cx, cy = chunk_of(position)
+    state.built[key_of(cx, cy)] = { cx, cy }
+  end
+
+  local function sweep(state, force, surface)
+    local land = state.land
     local dx, dy = spiral(land.next)
     local cx, cy = land.cx + dx, land.cy + dy
     local key = key_of(cx, cy)
     if force.is_chunk_charted(surface, { cx, cy }) or force.is_chunk_requested_for_charting(surface, { cx, cy }) then
-      local area = { { cx * CHUNK, cy * CHUNK }, { (cx + 1) * CHUNK, (cy + 1) * CHUNK } }
+      local area = area_of(cx, cy)
+      if state.built[key] == nil and surface.count_entities_filtered{ area = area, type = M.kinds, force = force, limit = 1 } > 0 then
+        state.built[key] = { cx, cy }
+      end
       land.nests[key] = read_nests(land, force, surface, cx, cy, area)
       local known = land.ore[key]
       if known == nil or game.tick - known.tick > play.look.ore_again then
@@ -397,10 +425,8 @@ return function(play, book)
     return done
   end
 
-  local function finish(state, force, surface)
-    local facts, land = state.round.facts, state.land
-    rates(facts, force, surface)
-    facts.done = done_of(force)
+  local function finish(state, facts, force, surface)
+    local land = state.land
     facts.queue = {}
     for i, technology in ipairs(force.research_queue) do
       facts.queue[i] = type(technology) == "string" and technology or technology.name
@@ -408,6 +434,7 @@ return function(play, book)
     facts.evolution = game.forces.enemy.get_evolution_factor(surface)
     facts.enemies = not surface.peaceful_mode and not surface.no_enemies_mode
     facts.rockets = force.rockets_launched
+    facts.bag = bag_of()
     facts.tick = game.tick
     facts.losses = {}
     for _, loss in ipairs(state.losses) do
@@ -439,7 +466,6 @@ return function(play, book)
     else
       facts.middle = { x = land.cx * CHUNK, y = land.cy * CHUNK }
     end
-    state.round = nil
     return facts
   end
 
@@ -447,42 +473,74 @@ return function(play, book)
     return { cx = cx, cy = cy, next = 0, passes = 0, ore = {}, nests = {}, dark = {} }
   end
 
-  -- One tick's share of looking. Answers with the facts when a round is over.
+  -- Reads the buildings of one chunk after the other until this tick's share is used up. True when the last one is done.
+  local function read_on(state, force, surface)
+    local round, budget, visits = state.round, play.look.buildings, play.look.visits
+    while budget > 0 do
+      if round.list == nil or round.i > #round.list then
+        if round.list ~= nil and round.empty then
+          state.built[round.chunks[round.at]] = nil
+        end
+        if round.at == #round.chunks then
+          return true
+        elseif visits == 0 then
+          return false
+        end
+        visits, round.at = visits - 1, round.at + 1
+        local chunk = state.built[round.chunks[round.at]]
+        round.list, round.i, round.empty = surface.find_entities_filtered{ area = area_of(chunk[1], chunk[2]), type = M.kinds, force = force }, 1, true
+      else
+        local entity = round.list[round.i]
+        round.i = round.i + 1
+        if entity.valid then
+          local cx, cy = chunk_of(entity.position)
+          -- What reaches in from the next chunk is read with its own.
+          if key_of(cx, cy) == round.chunks[round.at] then
+            round.empty = false
+            local kind = entity.type
+            READERS[kind](round.facts, entity)
+            budget = budget - ((kind == "container" or kind == "logistic-container") and play.look.chest or 1)
+          end
+        end
+      end
+    end
+    return false
+  end
+
+  -- One tick's share of looking. Answers with the facts when a round is over. Rounds start once the ground has been gone over.
   function M.tick(state, force, surface)
     local land = state.land
     for _ = 1, land.passes == 0 and play.look.first_chunks or 1 do
-      if sweep(land, force, surface) then
+      if sweep(state, force, surface) then
         break
       end
     end
     local round = state.round
     if round == nil then
-      if game.tick < state.look_at then
+      if land.passes == 0 or game.tick < state.look_at then
         return nil
       end
       state.look_at = game.tick + play.look.every
-      state.round = { group = 1, i = 1, facts = new_facts(force) }
-      return nil
-    end
-    if round.group > #GROUPS then
-      return finish(state, force, surface)
-    end
-    if round.list == nil then
-      round.list, round.i = surface.find_entities_filtered{ type = GROUPS[round.group], force = force }, 1
-      return nil
-    end
-    local read, cost, budget = READERS[round.group], round.group == CHESTS and play.look.chest or 1, play.look.buildings
-    while budget > 0 and round.i <= #round.list do
-      local entity = round.list[round.i]
-      if entity.valid then
-        read(round.facts, entity)
+      round = { at = 0, facts = new_facts(force), chunks = {} }
+      for key in pairs(state.built) do
+        round.chunks[#round.chunks + 1] = key
       end
-      round.i, budget = round.i + 1, budget - cost
-    end
-    if round.i > #round.list then
-      round.group, round.list = round.group + 1, nil
+      state.round = round
+    elseif round.facts.made then
+      state.round = nil
+      return finish(state, round.facts, force, surface)
+    elseif round.done then
+      -- A tick of its own: some 70 rates and 200 technologies.
+      rates(round.facts, force, surface)
+      round.facts.done = done_of(force)
+    elseif read_on(state, force, surface) then
+      round.done = true
     end
     return nil
+  end
+
+  function M.new_state(cx, cy)
+    return { look_at = 0, losses = {}, built = {}, land = M.new_land(cx, cy) }
   end
 
   return M

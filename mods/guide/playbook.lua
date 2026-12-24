@@ -139,6 +139,8 @@ return {
     every = 300,
     -- Buildings read in one tick, and how many of them a chest counts as.
     buildings = 12,
+    -- Chunks opened in one tick.
+    visits = 2,
     chest = 3,
     -- The ground looked over, in chunks each way from the factory; one chunk a tick, faster the first time.
     chunks = 20,

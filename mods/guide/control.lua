@@ -40,7 +40,7 @@ local function begin()
   storage.marks = storage.marks or {}
   storage.tasks, storage.stock, storage.keys, storage.waiting = {}, {}, "", nil
   local cx, cy = start_place()
-  storage.look = { look_at = 0, losses = {}, land = look.new_land(cx, cy) }
+  storage.look = look.new_state(cx, cy)
 end
 
 local function keys_of(tasks)
@@ -141,6 +141,23 @@ script.on_event(defines.events.on_player_removed, function(event)
   storage.views[event.player_index], storage.marks[event.player_index] = nil, nil
 end)
 
+-- Where the player builds, so that a new corner of the factory is read at once.
+local kinds = {}
+for i, kind in ipairs({
+  "assembling-machine", "furnace", "mining-drill", "lab", "boiler", "generator", "solar-panel", "offshore-pump", "rocket-silo", "radar", "ammo-turret",
+  "electric-turret", "fluid-turret", "container", "logistic-container",
+}) do
+  kinds[i] = { filter = "type", type = kind }
+end
+for _, name in ipairs({ "on_built_entity", "on_robot_built_entity", "script_raised_built", "script_raised_revive" }) do
+  script.on_event(defines.events[name], function(event)
+    ready()
+    if event.entity.surface == surface_of() and event.entity.force == force_of() then
+      look.built(storage.look, event.entity.position)
+    end
+  end, kinds)
+end
+
 -- What biters destroy. Only buildings are listened for, so that a fight costs nothing here.
 local BUILDINGS = {
   "assembling-machine", "furnace", "mining-drill", "lab", "boiler", "generator", "ammo-turret", "electric-turret", "fluid-turret", "container", "electric-pole",
@@ -168,15 +185,17 @@ remote.add_interface("guide", {
   end,
   now = function()
     ready()
-    local state = { look_at = 0, losses = storage.look.losses, land = look.new_land(storage.look.land.cx, storage.look.land.cy) }
-    local facts
-    while state.land.passes == 0 or facts == nil do
-      facts = look.tick(state, force_of(), surface_of()) or facts
-    end
-    facts = nil
-    state.round, state.look_at = nil, 0
-    while facts == nil do
-      facts = look.tick(state, force_of(), surface_of())
+    local state, facts = look.new_state(storage.look.land.cx, storage.look.land.cy), nil
+    state.losses = storage.look.losses
+    -- The first round finds the middle of the factory; when that is far off, the ground is gone over anew round it.
+    for _ = 1, 2 do
+      facts, state.look_at = nil, 0
+      while facts == nil do
+        facts = look.tick(state, force_of(), surface_of())
+      end
+      while state.land.passes < 2 do
+        look.tick(state, force_of(), surface_of())
+      end
     end
     return { tasks = steps.choose(facts, FEW), lists = steps.lists(facts), facts = facts }
   end,

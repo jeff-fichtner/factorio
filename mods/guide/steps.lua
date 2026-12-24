@@ -493,7 +493,9 @@ return function(play, book)
     local slow, running = facts.labs.slow or 0, facts.labs.working
     for _, groups in ipairs({ facts.recipes, facts.drills }) do
       for _, group in pairs(groups) do
-        slow, running = slow + group.slow, running + group.working
+        if book.electric(group.machine) then
+          slow, running = slow + group.slow, running + group.working
+        end
       end
     end
     local short = slow > 0 and slow * 4 >= running
@@ -702,20 +704,22 @@ return function(play, book)
   -- A step to make things by hand, while no machine can.
   local function hand(item, count)
     -- The plates it takes have to come from somewhere first.
-    local function raw(one, depth)
+    local function raw(one, amount, depth)
       local own = book.recipe(one)
-      if own == nil or own.category == "smelting" then
+      if (facts.bag[one] or 0) >= amount then
+        return nil
+      elseif own == nil or own.category == "smelting" then
         return supply(one)
       end
       for _, part in ipairs(depth < 8 and own.ingredients or {}) do
-        local s = raw(part.name, depth + 1)
+        local s = raw(part.name, amount * part.amount / own.yield, depth + 1)
         if s then
           return s
         end
       end
     end
     local first = along(item, function()
-      return raw(item, 0)
+      return raw(item, count, 0)
     end)
     if first then
       return first
@@ -943,11 +947,14 @@ return function(play, book)
       if nest.spawners > 0 then
         local edge, far
         for _, cell in pairs(facts.cells) do
-          local at = { x = (cell[1] + 0.5) * 32, y = (cell[2] + 0.5) * 32 }
-          local d = distance(at, nest)
+          local dx, dy = (cell[1] + 0.5) * 32 - nest.x, (cell[2] + 0.5) * 32 - nest.y
+          local d = dx * dx + dy * dy
           if far == nil or d < far then
-            edge, far = at, d
+            edge, far = cell, d
           end
+        end
+        if edge then
+          edge, far = { x = (edge[1] + 0.5) * 32, y = (edge[2] + 0.5) * 32 }, math.sqrt(far)
         end
         if far and (nest.smoke or far < rules.near) then
           threats[#threats + 1] = { nest = nest, edge = edge, far = far }

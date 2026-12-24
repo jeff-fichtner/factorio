@@ -50,6 +50,69 @@ rather than written tool by tool.
      of Live Link; the running game reports the changes in force, and a failing one stops the start
      with its name.
 
+## Step 6: the AI runs the whole game (piece 1 of the playthrough)
+Started 2026-12-23. The game starts itself on its own save, in its own data folder, and every control
+a run to the rocket needs is a tool. The guide in the game and the playthrough itself come after.
+
+### What a player does that the tools lacked
+Named before building, by walking a run from the first ore to the launch:
+
+| A run needs | Lacking | Built as |
+|---|---|---|
+| Know where it stands: character, inventory, power, what is near | only `lua` or many `get`s | `state`, `find`, `inspect` |
+| Gather wood, stone, coal, ore by amount | `mine` takes one thing in reach | `gather`: nearest, walk, mine, until the count |
+| Set a recipe on a machine | none | `configure` |
+| Filters, chest limits, splitter priorities, logistic requests | none | `configure` |
+| Put fuel, ingredients, modules, ammunition in; take products out | only at building time | `put`, `take` |
+| Turn a building; pick it up again | none; `mine` | `rotate`, `mine` |
+| Pick up what lies on the ground | none | `pick_up` |
+| Belts and pipes along a route, under obstacles | one `build` per tile | `lay` |
+| Poles from a power source to a machine | one `build` per pole | `lay` |
+| An inserter between two things, facing the right way | working out tile and direction | `build_inserter` |
+| Blueprints: read, place as ghosts, build the ghosts by hand | only `save_build` | `blueprint`, `build_ghosts` |
+| Research: what can be researched, queue, cancel | `call` by name | `research` |
+| Wear armour, hold guns, load them, fill an equipment grid | none | `equip` |
+| Fight: shoot, throw grenades and capsules, eat fish | none | `fight`, `use_item` |
+| Repair with repair packs | none | `repair` |
+| Drive a car or tank; get in and out | none | `drive` |
+| Come back after dying | none for a character without a player | the mod does it, as freeplay would |
+| The rocket: silo state, parts, launch | `call` by name | `inspect`, `put`, `launch_rocket` |
+| Let time pass, fast, and stop at a condition | none | `speed`, `wait` |
+
+Left out, because a run to the rocket can do without them: trains (rails, schedules), circuit network
+conditions, and commanding spidertrons. Outside a fair run `lua` and `call` still reach them.
+
+### How each point turned out
+Tested on 2.1.28 without a window, unless it says otherwise.
+
+| Point | Result |
+|---|---|
+| Start, stop, restart | Built. Start 1 to 2 s. In a window: tried once, 11 s, then stopped for good (below). |
+| Saves, new game, load, save | Built. A new game 4 s, a save under 0.3 s. |
+| Its own character | Built without a window. In a window, tried once: the player took the character over, and it walked, gathered, crafted and went on after a save. |
+| Fair play | Built, kept in the save. |
+| Speed | Built. The processor limits it: 150 times normal on a new map, 113 on a copy of `default-5`; a window reached 99. |
+| What a player does | The table above, built and tested in the game. |
+| Editing a save | Both ways: plain parts in the file, the map by the game. |
+| New tools in a running session | Built: `reload`. |
+
+Not done: tests in a window beyond that one run (starting a new game in one, dying in one, bringing the mod in
+with `reload`, changing between window and none).
+
+![The fair run after 15 minutes: steam power, a lab and an assembler](images/2026-12-fair-run.jpg)
+
+### A window writes to Steam Cloud
+On 2026-12-23 at 01:10 the one windowed run changed Jeff's Steam Cloud, though it ran on its own data folder and was
+killed, not closed. The game rewrote `player-data.json`, created `achievements-modded.dat`, and Steam
+uploaded both (change 42). `achievements.dat` and `config.ini` kept their checksums, and Steam's log has the saves as
+unmodified. Nothing was put back. A window is refused by default since. What was found by reading, not by trying:
+- No setting of the game's keeps it off Steam. `enable-blueprint-storage-cloud-sync` and `enable-steam-networking`
+  were both off in that run.
+- Without a window the game does not start Steam's part at all, and the folder's checksums stayed the same around every
+  such run.
+- The version of the game from factorio.com has no Steam in it. Steam owners are said to get it by
+  linking their account; not tried.
+
 ## The guide, once built on top
 Decided by Jeff on 2026-12-21: a guide follows science, then safety, then the rocket.
 1. Science: keep the current research supplied; each step is what to set up so its packs get made.
@@ -113,6 +176,17 @@ The throwaway reader and drive-test mods and the test client are in `out/`, not 
 - The steam-power layout was measured in the game (pump facing west, boiler two tiles east of it,
   engines north of the boiler), not taken from a wiki.
 
+- A character without a player: the game counts nothing it crafts by hand, draws no map around it, ignores
+  `repair_state`, and lets it select nothing after it mined something away until it is told to stop mining. The mod
+  makes up for each. A player's repair is the pack's speed times the building's modifier per tick, for one durability.
+- A technology that waits for "craft this item" goes by the total produced, whoever made it, also when that was before
+  its prerequisites were done.
+- `game.tick_paused` stops the link: on_tick no longer runs. `game.reload_mods()` does nothing in a hosted game.
+- `--create` takes part of a map-gen-settings file over a preset, but not part of a map-settings file; difficulty is
+  set from inside instead.
+- `--test-save` runs a save with a real player and no window. It measures what only a player does, but saves
+  nothing.
+
 ## Log
 - 2026-12-18: folder made; handed over as a guide plan.
 - 2026-12-21: first steps done (API, mod portal, data dump, save read); both links into a running
@@ -126,3 +200,7 @@ The throwaway reader and drive-test mods and the test client are in `out/`, not 
   restarts); in a windowed copy the save's own character built a smelter pair from its inventory (8
   plates in 20 s) and steam power filled with water and steam, with pictures. Live Link 0.2.0 copied
   into the game's mods folder; the server's `.env` has the library and mods folders.
+- 2026-12-23: step 6 built. From nothing running, one session made a new game, played 15 minutes of it fairly (mined,
+  smelted, crafted, built steam power, a lab and an assembler, researched automation), saved, stopped, started again and
+  went on, in 40 s. 82 tests pass. The one windowed run changed Jeff's Steam Cloud. Live Link 0.3.0, not yet copied into
+  the game's mods folder.

@@ -9,7 +9,7 @@ let client: Client | undefined;
 async function start(fresh: boolean): Promise<Client> {
   await client?.close();
   await game?.stop();
-  game = await startGame({ fresh });
+  game = await startGame("data-stage", { fresh });
   client = (await connectServer(game)).client;
   return client;
 }
@@ -43,7 +43,7 @@ describe("the data stage", () => {
     stopped = game!;
     client = undefined;
     game = undefined;
-    await assert.rejects(startGame({ fresh: false }), /Live Link change broken: .*this change fails/s);
+    await assert.rejects(startGame("data-stage", { fresh: false }), /Live Link change broken: .*this change fails/s);
   });
 
   it("edits the changes while the game is stopped, and starts as before once they are removed", async () => {

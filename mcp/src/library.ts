@@ -34,10 +34,11 @@ const DIRECTIONS: Record<string, number> = { north: 0, northeast: 2, east: 4, so
 export interface Step { build?: string; params?: Record<string, string | number>; research?: string; why: string }
 export interface Opening { name: string; goal: string; steps: Step[] }
 
-/** A line of records.jsonl: a build placed, how one turned out, or a research step seen done. */
+/** A line of records.jsonl: a build placed, how one turned out, a moment of a run, or a research step seen done. */
 export type PlayRecord =
   | { kind: "build"; id: string; at: string; seed: number; surface: string; tick: number; build: string; params: Record<string, string | number>; mode: string; anchor: Point; rotation: number; entities: { name: string; position: Point }[]; situation: unknown; opening?: string; step?: number; stopped?: string }
   | { kind: "outcome"; id: string; at: string; tick: number; minutes: number; entities: number; working: number; statuses: Record<string, number>; products_finished: number; per_minute: number }
+  | { kind: "run"; event: "started" | "loaded" | "ended"; at: string; seed: number; tick: number; name: string; fair: boolean }
   | { kind: "step"; at: string; seed: number; tick: number; opening: string; step: number; research: string };
 
 /** Standard builds, the opening book and the records of play, all kept as files in one folder. */

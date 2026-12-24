@@ -2,7 +2,7 @@
 -- They are kept in changes.lua in this mod's folder in the game, written by the factorio-live server
 -- (never in the repo): return { { name = "...", code = "Lua run with data, mods and settings" }, ... },
 -- applied in order. A change that fails stops the game's start with its name, as a broken mod does.
--- The names applied are recorded in a mod-data prototype, which the running game reads.
+-- Those applied, names and code, are recorded in a mod-data prototype, which the running game reads.
 
 local found, changes = pcall(require, "changes")
 if not found then
@@ -12,7 +12,7 @@ if not found then
   changes = {}
 end
 
-local names = {}
+local names, codes = {}, {}
 for i, change in ipairs(changes) do
   local chunk, err = load(change.code, "=change " .. change.name, "t", _ENV)
   if chunk == nil then
@@ -22,7 +22,7 @@ for i, change in ipairs(changes) do
   if not ran then
     error("Live Link change " .. change.name .. ": " .. tostring(failure))
   end
-  names[i] = change.name
+  names[i], codes[change.name] = change.name, change.code
 end
 
-data:extend{ { type = "mod-data", name = "live-link-changes", data = { names = names } } }
+data:extend{ { type = "mod-data", name = "live-link-changes", data = { names = names, codes = codes } } }

@@ -22,6 +22,8 @@ export class Link {
   readonly #port: number;
   readonly #pending = new Map<string, Pending>();
   readonly #ready: Promise<void>;
+  /** Throws when the game this link is for is not up: whatever else answers on its port is another's. */
+  mayAsk: () => void = () => {};
 
   constructor(port: number) {
     this.#port = port;
@@ -33,6 +35,7 @@ export class Link {
   /** Sends one request and waits for the whole answer. */
   async request(op: string, params: Record<string, unknown> = {}, timeoutMs = 10_000): Promise<unknown> {
     await this.#ready;
+    this.mayAsk();
     const id = randomUUID().slice(0, 8);
     const payload = JSON.stringify({ ...params, id, op });
     const answer = new Promise<unknown>((resolve, reject) => {

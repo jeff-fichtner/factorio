@@ -1,7 +1,12 @@
 -- Live Link: a program on this computer reads and changes the running game through the Lua UDP
 -- socket the game opens with --enable-lua-udp <port>. Each request is one packet of JSON:
 -- { "id": "...", "op": "...", ... }. Each answer is JSON, split into packets that start with
--- "LL1 <id> <part> <parts>\n". The mod refuses nothing: whatever the runtime API allows can be done.
+-- "LL1 <id> <part> <parts>\n". The mod refuses nothing, whatever the runtime API allows can be done, but
+-- for one case: while a fair run is on (own.lua), what a player could not do is refused.
+--
+-- The parts: this file holds the link, anything by name, walking, mining and building; own.lua the AI's
+-- character, runs and the pace of the game; look.lua reading at a glance; actions.lua what hands do;
+-- route.lua belts, pipes, poles, inserters and blueprints.
 --
 -- Game objects in answers are described with a handle ({ "$object": class, "$handle": n, ... });
 -- a request passes { "$handle": n } where it means that object. Handles live in this game
@@ -174,7 +179,8 @@ local function player_of(request)
   return player
 end
 
--- What walks, mines and reaches: a character entity given by handle, else the player's character.
+-- What walks, mines and reaches, always a character entity: one given by handle, else the AI's own, else the
+-- player's.
 local function actor_of(request)
   if request.character ~= nil then
     local character = resolve(request.character)
@@ -183,11 +189,28 @@ local function actor_of(request)
     end
     return character
   end
+  if request.player == nil and storage.own ~= nil then
+    if storage.own.valid then
+      return storage.own
+    end
+    if storage.own_died ~= nil then
+      error("the character is dead and comes back at tick " .. storage.own_died.tick + 600)
+    end
+  end
   local character = player_of(request).character
   if character == nil then
     error("the player has no character (an offline player's character is detached: pass it as character)")
   end
   return character
+end
+
+-- Who holds things, crafts and builds: the actor when there is one, else the player, who keeps an inventory
+-- while offline too.
+local function body_of(request)
+  if request.character ~= nil or (request.player == nil and storage.own ~= nil) then
+    return actor_of(request)
+  end
+  return player_of(request)
 end
 
 local function position_of(v)
@@ -200,6 +223,10 @@ end
 
 -- Events ------------------------------------------------------------------------------------
 
+-- What the parts of the mod share.
+local link = {}
+local mod_handlers = {}
+
 local function record_event(event)
   local name = storage.event_names[event.name]
   local list = storage.events
@@ -210,9 +237,26 @@ local function record_event(event)
   end
 end
 
+-- One event has one handler in the game: this one does the mod's own work and records the event when watched.
+link.handler = function(id)
+  return function(event)
+    if mod_handlers[id] ~= nil then
+      mod_handlers[id](event)
+    end
+    if storage.event_names[id] ~= nil and storage.watched[storage.event_names[id]] then
+      record_event(event)
+    end
+  end
+end
+
+link.on = function(id, handler)
+  mod_handlers[id] = handler
+  script.on_event(id, link.handler(id))
+end
+
 local function register_watched()
   for name in pairs(storage.watched or {}) do
-    script.on_event(defines.events[name], record_event)
+    script.on_event(defines.events[name], link.handler(defines.events[name]))
   end
 end
 
@@ -248,51 +292,85 @@ end
 
 local STEP = {}
 
-STEP.walk = function(task, player)
-  if task.path == nil then
-    if game.tick - task.started_tick > 600 then
-      finish(task, "failed", "no path found within 10 seconds")
-    end
-    return
-  end
-  local here = player.position
-  local waypoint = task.path[task.next]
+-- Asks the game's pathfinder for a way for a body (a character or a vehicle); task.route holds it once found.
+-- task.asked is the question last put, with the tick of its first asking; an answer to an earlier one is dropped.
+link.ask_path = function(task, body, goal, radius)
+  local request = body.surface.request_path{
+    bounding_box = body.prototype.collision_box,
+    collision_mask = body.prototype.collision_mask,
+    start = body.position,
+    goal = goal,
+    force = body.force,
+    radius = radius,
+    entity_to_ignore = body,
+    pathfind_flags = { cache = false },
+  }
+  task.next = 1
+  task.asked = { id = request, body = body, goal = goal, radius = radius, tick = game.tick }
+  storage.path_requests[request] = task.id
+end
+
+-- One tick of walking along task.route: "walking", "there" or "stuck".
+link.follow = function(task, body)
+  local here = body.position
+  local waypoint = task.route[task.next]
   while waypoint ~= nil and distance(here, waypoint) < 0.25 do
     task.next = task.next + 1
-    waypoint = task.path[task.next]
+    waypoint = task.route[task.next]
   end
   if waypoint == nil then
-    player.walking_state = { walking = false, direction = defines.direction.north }
-    finish(task, "done", { position = here })
-    return
+    body.walking_state = { walking = false, direction = defines.direction.north }
+    task.stuck, task.last = 0, nil
+    return "there"
   end
   if task.last ~= nil and distance(here, task.last) < 0.001 then
     task.stuck = (task.stuck or 0) + 1
     if task.stuck > 60 then
-      player.walking_state = { walking = false, direction = defines.direction.north }
-      finish(task, "failed", { reason = "stuck", position = here })
-      return
+      body.walking_state = { walking = false, direction = defines.direction.north }
+      task.stuck, task.last = 0, nil
+      return "stuck"
     end
   else
     task.stuck = 0
   end
   task.last = here
-  player.walking_state = { walking = true, direction = direction_to(here, waypoint) }
+  body.walking_state = { walking = true, direction = direction_to(here, waypoint) }
+  return "walking"
+end
+
+STEP.walk = function(task, body)
+  if task.route == nil then
+    if game.tick - task.started_tick > 600 then
+      finish(task, "failed", "no path found within 10 seconds")
+    end
+    return
+  end
+  local state = link.follow(task, body)
+  if state == "there" then
+    finish(task, "done", { position = body.position })
+  elseif state == "stuck" then
+    finish(task, "failed", { reason = "stuck", position = body.position })
+  end
+end
+
+-- A character that mined something away selects nothing more until it is told to stop mining, so every end says so.
+local function finish_mining(task, player, status, detail)
+  player.mining_state = { mining = false }
+  finish(task, status, detail)
 end
 
 STEP.mine = function(task, player)
   local entity = task.entity
   if not entity.valid then
-    finish(task, "done", { gained = player.get_item_count(task.product) - task.before })
+    finish_mining(task, player, "done", { gained = player.get_item_count(task.product) - task.before })
     return
   end
   if task.count ~= nil and task.product ~= nil and player.get_item_count(task.product) - task.before >= task.count then
-    player.mining_state = { mining = false }
-    finish(task, "done", { gained = player.get_item_count(task.product) - task.before })
+    finish_mining(task, player, "done", { gained = player.get_item_count(task.product) - task.before })
     return
   end
   if not player.can_reach_entity(entity) then
-    finish(task, "failed", { reason = "out of reach", position = entity.position })
+    finish_mining(task, player, "failed", { reason = "out of reach", position = entity.position })
     return
   end
   -- Mining takes what is on top at the spot: a building standing on the ore would be mined instead.
@@ -300,8 +378,7 @@ STEP.mine = function(task, player)
   if entity.type == "resource" then
     for _, above in pairs(entity.surface.find_entities_filtered{ position = entity.position }) do
       if above ~= entity and above.type ~= "resource" and above.type ~= "character" and above.minable then
-        player.mining_state = { mining = false }
-        finish(task, "failed", { reason = "something else is on top of it", on_top = above.name })
+        finish_mining(task, player, "failed", { reason = "something else is on top of it", on_top = above.name })
         return
       end
     end
@@ -313,7 +390,7 @@ end
 local function step_tasks()
   for id, task in pairs(storage.tasks) do
     if task.status == "running" then
-      if not task.actor.valid then
+      if task.actor ~= nil and not task.actor.valid then
         finish(task, "failed", "the character is gone")
       else
         STEP[task.kind](task, task.actor)
@@ -334,8 +411,17 @@ local function data_changes()
   return record and record.data.names or {}
 end
 
+-- The same with their code, so that a change rewritten under its old name shows.
+link.data_change_codes = function()
+  local record = prototypes.mod_data["live-link-changes"]
+  return record and record.data.codes or {}
+end
+
 OPS.ping = function()
-  return { protocol = PROTOCOL, version = script.active_mods["live-link"], tick = game.tick, players = #game.players, data_changes = data_changes() }
+  return {
+    protocol = PROTOCOL, version = script.active_mods["live-link"], tick = game.tick, players = #game.players, data_changes = data_changes(),
+    speed = game.speed, fair_run = link.fair() and storage.run.name or nil,
+  }
 end
 
 OPS.lua = function(request)
@@ -395,7 +481,7 @@ OPS.watch = function(request)
     end
     storage.watched[name] = true
     storage.event_names[defines.events[name]] = name
-    script.on_event(defines.events[name], record_event)
+    script.on_event(defines.events[name], link.handler(defines.events[name]))
   end
   return { watched = storage.watched }
 end
@@ -403,7 +489,7 @@ end
 OPS.unwatch = function(request)
   for _, name in ipairs(request.events or {}) do
     storage.watched[name] = nil
-    if not NOT_WATCHABLE[name] and defines.events[name] ~= nil then
+    if not NOT_WATCHABLE[name] and defines.events[name] ~= nil and mod_handlers[defines.events[name]] == nil then
       script.on_event(defines.events[name], nil)
     end
   end
@@ -424,7 +510,10 @@ OPS.events = function(request)
 end
 
 OPS.screenshot = function(request)
-  local player = player_of(request)
+  local player = game.get_player(request.player or 1)
+  if player == nil then
+    error("a picture needs a game with a window: no player is here to render it")
+  end
   local path = "live-link/" .. request.name .. ".png"
   game.take_screenshot{
     player = player,
@@ -443,20 +532,12 @@ end
 
 OPS.walk_to = function(request)
   local character = actor_of(request)
+  if character.vehicle ~= nil then
+    error("in a " .. character.vehicle.name .. ": drive, or get out first")
+  end
   local task = new_task("walk", character)
   task.goal = position_of(request.position)
-  task.next = 1
-  task.path_request = character.surface.request_path{
-    bounding_box = character.prototype.collision_box,
-    collision_mask = character.prototype.collision_mask,
-    start = character.position,
-    goal = task.goal,
-    force = character.force,
-    radius = request.radius or 1,
-    entity_to_ignore = character,
-    pathfind_flags = { cache = false },
-  }
-  storage.path_requests[task.path_request] = task.id
+  link.ask_path(task, character, task.goal, request.radius or 1)
   return { task = task.id }
 end
 
@@ -474,6 +555,7 @@ OPS.mine = function(request)
   if entity == nil or not entity.valid then
     error("nothing to mine there")
   end
+  player.mining_state = { mining = false }
   local task = new_task("mine", player)
   task.entity = entity
   task.count = request.count
@@ -484,8 +566,15 @@ OPS.mine = function(request)
 end
 
 OPS.craft = function(request)
-  local player = player_of(request)
-  return { started = player.begin_crafting{ recipe = request.recipe, count = request.count or 1 } }
+  local body = body_of(request)
+  if prototypes.recipe[request.recipe] == nil then
+    error("no recipe named " .. tostring(request.recipe))
+  end
+  link.count_crafts()
+  local started = body.begin_crafting{ recipe = request.recipe, count = request.count or 1 }
+  storage.crafting = nil
+  link.count_crafts()
+  return { started = started }
 end
 
 -- The item that places an entity, as a player's cursor would hold it.
@@ -504,8 +593,8 @@ end
 -- Builds as the player would: from the actor's inventory, in reach, where the actor could place it. items are
 -- moved from the actor's inventory into the new building (fuel, ingredients); recipe is set on it.
 OPS.build = function(request)
-  local player = player_of(request)
-  local actor = request.character ~= nil and actor_of(request) or player
+  local actor = body_of(request)
+  local player = object_name(actor) == "LuaPlayer" and actor or actor.player
   local item_name = request.item or item_for(request.entity)
   local item = prototypes.item[item_name]
   if item == nil then
@@ -516,6 +605,9 @@ OPS.build = function(request)
     error(item_name .. " places nothing")
   end
   local spec = { name = place.name, position = position_of(request.position), direction = request.direction or defines.direction.north }
+  if request.recipe ~= nil then
+    link.known_recipe(actor.force, request.recipe)
+  end
   if request.ghost then
     local ghost = actor.surface.create_entity{ name = "entity-ghost", inner_name = place.name, position = spec.position, direction = spec.direction, force = actor.force, player = player }
     if request.recipe ~= nil then
@@ -541,14 +633,14 @@ OPS.build = function(request)
   end
   local built = actor.surface.create_entity{
     name = place.name, position = spec.position, direction = spec.direction, force = actor.force, player = player,
-    raise_built = true, fast_replace = true, spill = true,
+    raise_built = true, fast_replace = true, spill = true, type = request.type, move_stuck_players = true,
   }
   if built == nil then
     error("the game refused to build " .. place.name)
   end
   actor.remove_item{ name = item_name, count = 1 }
   if request.recipe ~= nil then
-    built.set_recipe(request.recipe)
+    link.set_recipe(actor, built, request.recipe)
   end
   for name, count in pairs(request.items or {}) do
     local inserted = built.insert{ name = name, count = count }
@@ -621,7 +713,7 @@ end
 -- anchor where every entity can be placed. site says where to look: resource (the drills sit wholly on it),
 -- tile_layer (a tile with that collision layer, e.g. water_tile), each at the point entity + at.
 OPS.fit = function(request)
-  local surface = request.surface and game.surfaces[request.surface] or player_of(request).surface
+  local surface = request.surface and game.surfaces[request.surface] or body_of(request).surface
   local force = request.force or "player"
   local site = request.site or {}
   local rotations = request.rotation ~= nil and { request.rotation } or { 0, 1, 2, 3 }
@@ -630,7 +722,7 @@ OPS.fit = function(request)
     local problems = problems_of(surface, force, layout, site.resource)
     return { found = #problems == 0, anchor = request.anchor, rotation = rotations[1], entities = layout, problems = problems }
   end
-  local center = request.near and position_of(request.near) or player_of(request).position
+  local center = request.near and position_of(request.near) or body_of(request).position
   local radius = request.radius or 64
   local points = {}
   if site.resource ~= nil then
@@ -686,13 +778,16 @@ end
 -- Places a layout at once, without a player: built (as a script would, at no cost, items created) or as
 -- ghosts for robots or the player to build. Every entity is checked before any is placed.
 OPS.place = function(request)
-  local surface = request.surface and game.surfaces[request.surface] or player_of(request).surface
+  local surface = request.surface and game.surfaces[request.surface] or body_of(request).surface
   local force = request.force or "player"
   local ghost = request.mode == "ghost"
   if request.mode ~= "ghost" and request.mode ~= "instant" then
     error("mode must be instant or ghost")
   end
   for i, e in ipairs(request.entities) do
+    if ghost and not link.on_map(game.forces[force], surface, e.position) then
+      error("entity " .. i .. " (" .. e.name .. ") is somewhere not on the map yet")
+    end
     if not surface.can_place_entity{ name = e.name, position = e.position, direction = e.direction, force = force, build_check_type = defines.build_check_type[ghost and "manual_ghost" or "script"] } then
       error("entity " .. i .. " (" .. e.name .. ") cannot be placed at " .. e.position.x .. "," .. e.position.y)
     end
@@ -738,7 +833,7 @@ end
 
 -- The situation a build is made in: which map, how far the game is, where the player is.
 OPS.situation = function(request)
-  local player = player_of(request)
+  local player = body_of(request)
   local surface = player.surface
   local force = player.force
   local researched = 0
@@ -759,12 +854,13 @@ OPS.situation = function(request)
     seed = surface.map_gen_settings.seed, surface = surface.name, tick = game.tick,
     researched = researched, research = force.current_research and force.current_research.name or nil,
     evolution = game.forces.enemy.get_evolution_factor(surface), position = player.position, technologies = asked,
+    run = storage.run and { name = storage.run.name, fair = storage.run.fair } or nil,
   }
 end
 
 -- Where the actor is, how far it builds, and which of the items asked it is short of.
 OPS.actor = function(request)
-  local actor = request.character ~= nil and actor_of(request) or player_of(request)
+  local actor = body_of(request)
   local short = {}
   for name, count in pairs(request.items or {}) do
     local have = actor.get_item_count(name)
@@ -772,7 +868,61 @@ OPS.actor = function(request)
       short[name] = count - have
     end
   end
-  return { position = actor.position, build_distance = actor.build_distance, short = short }
+  return {
+    position = actor.position, build_distance = actor.build_distance, short = short,
+    count = request.count and actor.get_item_count(request.count) or nil,
+  }
+end
+
+OPS.reload_mods = function()
+  storage.reload_at = game.tick + 1
+  return { reloads_at = storage.reload_at }
+end
+
+-- What in nature gives an item, near the actor, nearest first: ore, trees, rocks, fish. skip names those that
+-- were tried and could not be mined, by the key each answer has.
+OPS.sources = function(request)
+  local actor = body_of(request)
+  if prototypes.item[request.item] == nil then
+    error("no item named " .. tostring(request.item))
+  end
+  local names = {}
+  for name, proto in pairs(prototypes.get_entity_filtered{ { filter = "type", type = { "resource", "tree", "simple-entity", "fish", "plant" } } }) do
+    local mineable = proto.mineable_properties
+    if mineable.minable and mineable.required_fluid == nil then
+      for _, product in pairs(mineable.products or {}) do
+        if product.name == request.item then
+          names[#names + 1] = name
+        end
+      end
+    end
+  end
+  if #names == 0 then
+    error("nothing in nature gives " .. request.item .. " by hand")
+  end
+  local skip = {}
+  for _, key in pairs(request.skip or {}) do
+    skip[key] = true
+  end
+  local nearest, far = nil, math.huge
+  for _, entity in pairs(actor.surface.find_entities_filtered{ name = names, position = actor.position, radius = request.radius }) do
+    local d = distance(actor.position, entity.position)
+    if d < far then
+      local key = entity.name .. "@" .. entity.position.x .. "," .. entity.position.y
+      if not skip[key] then
+        nearest, far = { ["$handle"] = 0, key = key, name = entity.name, position = entity.position, resource = entity.type == "resource", entity = entity }, d
+      end
+    end
+  end
+  if nearest == nil then
+    return { sources = {} }
+  end
+  -- Reach is measured to the edge, so a rock is worked from further off than a tile of ore.
+  local box = nearest.entity.prototype.collision_box
+  local half = math.min(box.right_bottom.x - box.left_top.x, box.right_bottom.y - box.left_top.y) / 2
+  nearest.within = actor.prototype.reach_resource_distance + half - 0.2
+  nearest["$handle"], nearest.entity = remember(nearest.entity), nil
+  return { sources = { nearest } }
 end
 
 -- An entity's size in tiles, turned with it.
@@ -789,7 +939,7 @@ end
 OPS.capture = function(request)
   local found = {}
   if request.area ~= nil then
-    local surface = request.surface and game.surfaces[request.surface] or player_of(request).surface
+    local surface = request.surface and game.surfaces[request.surface] or body_of(request).surface
     for _, e in pairs(surface.find_entities_filtered{ area = request.area, force = request.force or "player" }) do
       if e.type ~= "character" then
         local recipe = nil
@@ -842,11 +992,6 @@ OPS.capture = function(request)
   return { entities = found }
 end
 
-local STATUS_NAMES = {}
-for name, value in pairs(defines.entity_status) do
-  STATUS_NAMES[value] = name
-end
-
 -- How the entities of a placed build are doing, found by name and position.
 OPS.status = function(request)
   local surface = game.surfaces[request.surface]
@@ -859,7 +1004,7 @@ OPS.status = function(request)
     if found == nil then
       out[i] = { name = e.name, gone = true }
     else
-      local d = { name = found.name, status = found.status and STATUS_NAMES[found.status] or nil }
+      local d = { name = found.name, status = found.status and link.STATUS_NAMES[found.status] or nil }
       local ok, finished = pcall(function() return found.products_finished end)
       if ok then
         d.products_finished = finished
@@ -890,13 +1035,25 @@ OPS.cancel = function(request)
   if task == nil then
     error("no task " .. tostring(request.task))
   end
-  if task.actor.valid then
-    task.actor.walking_state = { walking = false, direction = defines.direction.north }
-    task.actor.mining_state = { mining = false }
+  if task.actor ~= nil and task.actor.valid then
+    link.let_go(task.actor)
+  end
+  if task.kind == "wait" and task.status == "running" then
+    link.end_wait(task)
   end
   finish(task, "cancelled")
   return { id = task.id, status = task.status }
 end
+
+link.OPS, link.STEP = OPS, STEP
+link.describe, link.resolve, link.object_name, link.remember = describe, resolve, object_name, remember
+link.position_of, link.distance, link.item_for, link.data_changes = position_of, distance, item_for, data_changes
+link.actor, link.body, link.new_task, link.finish = actor_of, body_of, new_task, finish
+
+require("own")(link)
+require("actions")(link)
+require("look")(link)
+require("route")(link)
 
 -- Wiring --------------------------------------------------------------------------------------
 
@@ -912,7 +1069,12 @@ local function respond(event, id, body)
   end
 end
 
+-- What went wrong, for the answer. A refusal the mod words itself stands alone; anything else keeps its trace.
 local function traceback(err)
+  local own_words = string.match(tostring(err), "^__live%-link__/[%w-]+%.lua:%d+: (.*)$")
+  if own_words ~= nil and not string.find(own_words, "attempt to ", 1, true) then
+    return own_words
+  end
   if debug ~= nil and debug.traceback ~= nil then
     return debug.traceback(tostring(err), 2)
   end
@@ -928,6 +1090,12 @@ local function on_packet(event)
   local op = OPS[request.op]
   if op == nil then
     respond(event, id, { ok = false, error = "no op named " .. tostring(request.op) })
+    return
+  end
+  link.on_request()
+  local allowed, refusal = pcall(link.gate, request)
+  if not allowed then
+    respond(event, id, { ok = false, error = refusal })
     return
   end
   local ok, result = xpcall(op, traceback, request)
@@ -952,6 +1120,7 @@ script.on_configuration_changed(init_storage)
 script.on_load(register_watched)
 
 script.on_event(defines.events.on_tick, function()
+  link.tick()
   helpers.recv_udp()
   step_tasks()
 end)
@@ -965,15 +1134,22 @@ script.on_event(defines.events.on_script_path_request_finished, function(event)
   end
   storage.path_requests[event.id] = nil
   local task = storage.tasks[id]
-  if task == nil or task.status ~= "running" then
+  if task == nil or task.status ~= "running" or task.asked == nil or task.asked.id ~= event.id then
     return
   end
   if event.path == nil then
-    finish(task, "failed", event.try_again_later and "the pathfinder was busy" or "no path")
+    -- A busy pathfinder is asked again; the task's own time limit ends that.
+    local asked = task.asked
+    if event.try_again_later and asked.body.valid then
+      link.ask_path(task, asked.body, asked.goal, asked.radius)
+      task.asked.tick = asked.tick
+    else
+      finish(task, "failed", "no path")
+    end
     return
   end
-  task.path = {}
+  task.route = {}
   for i, waypoint in ipairs(event.path) do
-    task.path[i] = waypoint.position
+    task.route[i] = waypoint.position
   end
 end)

@@ -100,6 +100,25 @@ return function(play)
     return ""
   end
 
+  local raws = {}
+  -- What one of an item takes out of the ground, all told: { [resource] = amount }.
+  function M.raw(item)
+    if raws[item] == nil then
+      local sum = {}
+      raws[item] = sum
+      local recipe = M.recipe(item)
+      if resources[item] then
+        sum[item] = 1
+      end
+      for _, one in ipairs(recipe and recipe.ingredients or {}) do
+        for resource, amount in pairs(M.raw(one.name)) do
+          sum[resource] = (sum[resource] or 0) + amount * one.amount / recipe.yield
+        end
+      end
+    end
+    return raws[item]
+  end
+
   -- Every item and fluid that goes into the science packs, the silo and the rocket.
   local wanted = {}
   local function want(item)

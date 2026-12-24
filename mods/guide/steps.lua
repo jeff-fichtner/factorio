@@ -148,8 +148,9 @@ return function(play, book)
   end
 
   -- How much of each item a minute the packs in use take, at the pace of the furthest of them.
-  local function demands(packs, pace)
+  local function demands(packs, pace, next_pack)
     demand = {}
+    local ahead = {}
     local function add(item, rate, depth)
       demand[item] = (demand[item] or 0) + rate
       local recipe = depth < 12 and book.recipe(item)
@@ -159,6 +160,15 @@ return function(play, book)
     end
     for _, pack in ipairs(packs) do
       add(pack, pace, 0)
+    end
+    local now = demand
+    if next_pack then
+      demand = ahead
+      add(next_pack, pace, 0)
+    end
+    demand = now
+    for item, rate in pairs(ahead) do
+      demand[item] = demand[item] or rate
     end
     for item, rate in pairs(demand) do
       demand[item] = rate * play.spare
@@ -409,6 +419,9 @@ return function(play, book)
       return scout(resource)
     end
     local each = book.digs(drill, resource)
+    if resource == "crude-oil" and more == nil then
+      more = math.huge
+    end
     local count = math.max(1, math.min(play.at_once, math.ceil((more or wanted(resource)) / each)))
     local fields = { needs = { { drill, count } } }
     if resource == "crude-oil" then
@@ -424,7 +437,7 @@ return function(play, book)
       fields.detail = { "", "Each digs ", whole(each), " a minute. Power, and a belt or a furnace where they drop." }
     end
     local group = producers(resource)
-    if more ~= nil and group ~= nil then
+    if more ~= nil and more ~= math.huge and group ~= nil then
       fields.title = { "", "Add ", whole(count), " × ", name(drill), " on ", book.name(resource) }
       fields.at, fields.place = somewhere(group), { "", "Your ", book.name(resource) }
       return step("add", resource, fields)
@@ -642,7 +655,7 @@ return function(play, book)
           return steam()
         end
         return step("plug", item, {
-          title = { "", "Get power to ", whole(group.nopower), " × ", name(group.machine) }, detail = { "", "They make ", book.name(item), " and have no electricity." },
+          title = { "", "Get power to ", whole(group.nopower), " × ", name(group.machine) }, detail = { "", "It is for ", book.name(item), ", and has no electricity." },
           needs = { { facts.done["electric-energy-distribution-1"] and "medium-electric-pole" or "small-electric-pole", 1 } }, at = group.at.nopower, place = "One of them",
         })
       end
@@ -750,6 +763,19 @@ return function(play, book)
     end
   end
 
+  -- Before machines can make machines: the plates and what they are made with.
+  local function basics(add)
+    if assembles() then
+      return
+    end
+    for _, basic in ipairs(play.basics) do
+      local group = producers(basic.item)
+      if group == nil or group.capacity < basic.rate * 0.5 or group.nofuel * 2 >= group.n then
+        add(supply(basic.item), basic.why, play.basics_purpose)
+      end
+    end
+  end
+
   local function science(list)
     local ahead = next_on_path()
     local current = facts.research
@@ -808,14 +834,8 @@ return function(play, book)
     end
     add = collect("science", list, purpose)
 
-    -- Before machines can make machines, the plates come first.
-    if not assembles() then
-      for _, basic in ipairs(play.basics) do
-        local group = producers(basic.item)
-        if group == nil or group.capacity < basic.rate * 0.5 or group.nofuel * 2 >= group.n then
-          add(supply(basic.item), basic.why, play.basics_purpose)
-        end
-      end
+    if facts.labs.n == 0 then
+      basics(add)
     end
 
     if #current.packs == 0 then
@@ -849,24 +869,31 @@ return function(play, book)
         local stock = facts.stock[pack.name]
         local s
         if stock and stock.n >= math.min(need, 10) then
-          s = bring(pack.name, name("lab"), labs.at, stock.at, stock)
+          add(bring(pack.name, name("lab"), labs.at, stock.at, stock), for_it)
+        end
+        if stock and stock.n >= math.min(need, play.stock_lasts * stage.pace) then
+          s = nil
         elseif not assembles() then
           s = hand(pack.name, math.max(1, need - (labs.packs[pack.name] or 0)))
         else
           s = supply(pack.name, true)
           local group = producers(pack.name)
-          if s == nil and group and group.full > 0 then
+          if s == nil and group and group.full > 0 and stock == nil then
             s = bring(pack.name, name("lab"), labs.at, group.at.full)
           end
         end
         add(s, for_it)
       end
     end
-    if labs.n < stage.labs and assembles() then
+    if flows and labs.n < stage.labs * 0.75 and assembles() then
       add(step("add", "lab", {
         title = { "", "Build ", whole(stage.labs - labs.n), " more × ", name("lab") },
         detail = { "", "You have ", whole(labs.n), ". ", whole(stage.labs), " keep up with the packs." }, needs = { { "lab", stage.labs - labs.n } }, at = labs.at, place = "Your labs",
       }), for_it)
+      flows = false
+    end
+    if labs.n > 0 then
+      basics(add)
     end
     return flows
   end
@@ -877,11 +904,18 @@ return function(play, book)
       return
     end
     local add = collect("safety", list, rules.purpose)
-    local loaded, empty, empty_at = 0, 0, nil
+    -- A turret left where a nest was guards nothing.
+    local function guards(turret)
+      for _, cell in pairs(facts.cells) do
+        if distance({ x = (cell[1] + 0.5) * 32, y = (cell[2] + 0.5) * 32 }, turret) < rules.cover * 1.5 then
+          return true
+        end
+      end
+      return false
+    end
+    local empty, empty_at = 0, nil
     for _, turret in ipairs(facts.turrets) do
-      if turret.loaded then
-        loaded = loaded + 1
-      else
+      if not turret.loaded and guards(turret) then
         empty, empty_at = empty + 1, empty_at or turret
       end
     end
@@ -957,10 +991,48 @@ return function(play, book)
         add(step("clear", "nest", {
           title = { "", "Clear the nest ", whole(nearest.far), " tiles off" },
           detail = { "", whole(nest.spawners), nest.spawners == 1 and " spawner, " or " spawners, ", whole(nest.worms), nest.worms == 1 and " worm. " or " worms. ", "Set turrets down just out of its reach, load them, and move them forward." },
-          needs = { { "gun-turret", rules.clear.turrets }, { "firearm-magazine", rules.clear.magazines } }, at = nest, place = "The nest",
-        }), "It is easiest while the biters are small. No nest in your smoke, no attacks.")
+          needs = { { "gun-turret", at_level(rules.clear.turrets, facts.evolution) }, { "firearm-magazine", at_level(rules.clear.magazines, facts.evolution) } }, at = nest, place = "The nest",
+        }), facts.evolution < 0.2 and "The biters are still small. No nest in your smoke, no attacks." or "No nest in your smoke, no attacks.")
       end
     end
+  end
+
+  -- What the way to the rocket still takes out of the ground: the research that is left, the silo and the rocket.
+  local function still_takes()
+    local sum = {}
+    local function add(item, amount)
+      for resource, each in pairs(book.raw(item)) do
+        sum[resource] = (sum[resource] or 0) + each * amount
+      end
+    end
+    local seen = {}
+    local function count(tech)
+      if facts.done[tech] or seen[tech] then
+        return
+      end
+      seen[tech] = true
+      local prototype = book.technology(tech)
+      if not prototype.research_trigger then
+        local units = prototype.research_unit_count
+        if facts.research and facts.research.name == tech then
+          units = units * (1 - facts.research.progress)
+        end
+        for _, one in ipairs(prototype.research_unit_ingredients) do
+          add(one.name, one.amount * units)
+        end
+      end
+      for needed in pairs(prototype.prerequisites) do
+        count(needed)
+      end
+    end
+    for _, milestone in ipairs(play.path) do
+      count(milestone[1])
+    end
+    if facts.silo == nil then
+      add(play.silo, 1)
+    end
+    add(play.rocket_part, 100 - (facts.silo and facts.silo.parts or 0))
+    return sum
   end
 
   -- Ore that runs out while there is time to open the next.
@@ -974,6 +1046,11 @@ return function(play, book)
         add(scout(thing.item), thing.why)
       end
     end
+    if facts.rockets > 0 then
+      return
+    end
+    local takes_yet, far_enough = still_takes(), facts.done[play.open_next_after]
+    local short = {}
     for _, resource in ipairs(play.patches) do
       local left, rate = 0, facts.made[resource] or 0
       local any = false
@@ -982,16 +1059,21 @@ return function(play, book)
           left, any = left + patch.amount, true
         end
       end
-      if any and rate > 0 then
-        local hours = left / rate / 60
-        if hours < play.patch_hours then
-          local s = dig(resource)
-          if s then
-            s.key = "next:" .. resource
-          end
-          add(s, { "", "What you dig now holds ", rough(left), ", ", hours < 1 and whole(hours * 60) .. " minutes" or string.format("%.1f hours", hours), " at this pace." })
-        end
+      local need = (takes_yet[resource] or 0) * play.waste
+      if any and (far_enough and left < need or rate > 0 and left / rate < play.patch_hours * 60) then
+        short[#short + 1] = { resource = resource, left = left, need = need, rate = rate }
       end
+    end
+    table.sort(short, function(a, b)
+      return a.left / a.need < b.left / b.need
+    end)
+    for _, one in ipairs(short) do
+      local s = dig(one.resource)
+      if s then
+        s.key = "next:" .. one.resource
+      end
+      local hours = one.rate > 0 and one.left / one.rate / 60
+      add(s, { "", "What you dig now holds ", rough(one.left), hours and hours < 48 and ", " .. (hours < 1 and whole(hours * 60) .. " minutes" or string.format("%.1f hours", hours)) .. " at this pace" or "", ". The rocket still takes some ", rough(one.need), "." })
     end
   end
 
@@ -1141,7 +1223,7 @@ return function(play, book)
     for i = 1, rank do
       packs[i] = play.packs[i].name
     end
-    demands(packs, play.packs[rank].pace)
+    demands(packs, play.packs[rank].pace, play.packs[rank + 1] and play.packs[rank + 1].name)
   end
 
   -- Everything worth doing, by kind, each kind's own first thing first.
@@ -1156,27 +1238,30 @@ return function(play, book)
     return lists, flows
   end
 
-  -- The few to show: in the playbook's order, no kind taking more than its share while another has something to say.
+  -- The few to show: in the playbook's order, each kind that has something to say in it before any has a second one.
   function M.choose(seen, few)
     local lists = M.lists(seen)
-    local shown, keys, held_back = {}, {}, {}
-    for _, kind in ipairs(play.order) do
-      for i, task in ipairs(lists[kind]) do
-        if not keys[task.key] then
+    local keys, places, picked = {}, {}, 0
+    -- The first of each kind, then the second of each, until the panel is full.
+    local depth, deepest = 1, 1
+    while picked < few and depth <= deepest do
+      for _, kind in ipairs(play.order) do
+        local task = lists[kind][depth]
+        deepest = math.max(deepest, #lists[kind])
+        if task and picked < few and not keys[task.key] then
           keys[task.key] = true
-          if i <= play.most[kind] then
-            shown[#shown + 1] = task
-          else
-            held_back[#held_back + 1] = task
-          end
+          places[kind] = places[kind] or {}
+          table.insert(places[kind], task)
+          picked = picked + 1
         end
       end
+      depth = depth + 1
     end
-    for _, task in ipairs(held_back) do
-      shown[#shown + 1] = task
-    end
-    for i = #shown, few + 1, -1 do
-      shown[i] = nil
+    local shown = {}
+    for _, kind in ipairs(play.order) do
+      for _, task in ipairs(places[kind] or {}) do
+        shown[#shown + 1] = task
+      end
     end
     return shown
   end

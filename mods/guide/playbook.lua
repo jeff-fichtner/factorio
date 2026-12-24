@@ -100,8 +100,8 @@ return {
     magazines = 10,
     -- Buildings lost to biters in this many minutes make it the first thing to do.
     lost_minutes = 5,
-    -- Clearing a nest (measured: ten turrets carried forward, some 100 magazines a nest).
-    clear = { reach = 170, turrets = 10, magazines = 100, evolution = 0.5 },
+    -- Clearing a nest (measured: ten turrets carried forward and some 100 magazines against small biters, 16 and 350 later).
+    clear = { reach = 170, turrets = { { 0, 10 }, { 0.2, 16 } }, magazines = { { 0, 100 }, { 0.2, 350 } }, evolution = 0.5 },
     -- Research that has to be there before biters reach an evolution (medium ones come at 0.21).
     research = {
       { 0.02, "gun-turret", "Biters come once your smoke reaches a nest." },
@@ -113,9 +113,12 @@ return {
     },
   },
 
-  -- Hours a worked patch must still last (measured: the second run's iron ran out at 23 h, ten hours before the next was dug; the third
-  -- opened its next at 7 h). Below that, the next one is opened.
-  patch_hours = 4,
+  -- When the next patch is opened (measured: the second run's iron ran out at 23 h, ten hours before the next was dug; the third opened its
+  -- next at 7 h, two hours after blue science): from this research on, when the ones in use hold less than the rocket still takes, with
+  -- something on top for buildings, ammunition and what biters break; and at any time when they last fewer hours than this.
+  open_next_after = "chemical-science-pack",
+  waste = 1.3,
+  patch_hours = 2,
   -- What to look for before it is needed, because the way there is long (measured: found at 1h19, six wells 436 tiles off).
   find_early = {
     { item = "crude-oil", after = "automation", why = "Blue science needs it, and it is seldom near the start." },
@@ -125,9 +128,11 @@ return {
   -- The walk that looks for what is not on the map, in tiles from the factory (measured: 5 minutes, and it showed the oil).
   scout_tiles = 330,
 
-  -- How much of the list each kind may take of the three that show, and the order of the kinds.
+  -- The order of the kinds: what burns, then what Jeff asked for, science, safety and the rocket. Ore and oil that take long to reach
+  -- come before the rocket, which waits for them.
   order = { "now", "science", "safety", "supply", "rocket" },
-  most = { now = 1, science = 2, safety = 2, supply = 1, rocket = 2 },
+  -- Packs in chests that last this many minutes are enough for now; below that, what makes them is looked into as well.
+  stock_lasts = 3,
 
   look = {
     -- A new look at the factory starts this many ticks after the last one.

@@ -82,12 +82,14 @@ async function pack(p: Player, f: Factory, o: Outpost): Promise<Plan[]> {
 async function serve(p: Player, o: Outpost): Promise<void> {
   const here = (await p.survey()).filter((e) => inside(o.box, e));
   const plate = `${o.ore}-plate`;
+  /** On the way to one thing the character may have to take down another to get by. */
+  const stands = (e: Entity) => p.standing.get(at(e))?.$handle === e.$handle;
   for (const e of here.filter((e) => e.name === "iron-chest" && (e.holds?.[plate] ?? 0) > 0)) {
     await p.take(e, { [plate]: e.holds![plate]! });
   }
   for (const e of here.filter((e) => e.name.endsWith("furnace") && (e.holds?.coal ?? 0) < FUEL / 2)) {
     const give = Math.min(FUEL - (e.holds?.coal ?? 0), await p.have("coal"));
-    if (give > 0) {
+    if (give > 0 && stands(e)) {
       await p.put(e, { coal: give }, "fuel");
     }
   }

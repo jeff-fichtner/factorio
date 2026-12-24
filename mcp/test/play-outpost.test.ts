@@ -121,7 +121,7 @@ describe("a trip", () => {
 
   it("puts back what was razed, and gets plates again", async () => {
     await lua(`local s = game.surfaces.nauvis
-      for _, e in pairs(s.find_entities_filtered{ force = "player", area = { { 280, -220 }, { 300, -200 } } }) do if e.type ~= "character" then e.destroy() end end
+      for _, e in pairs(s.find_entities_filtered{ force = "player", area = { { 285, -220 }, { 307, -200 } } }) do if e.type ~= "character" then e.destroy() end end
       for _, e in pairs(s.find_entities_filtered{ force = "player", name = "iron-chest", area = { { 0, 0 }, { 60, 60 } } }) do e.clear_items_inside() end
       local c = s.find_entity("steel-chest", { 0.5, 20.5 }) c.insert{ name = "iron-plate", count = 2000 } c.insert{ name = "steel-plate", count = 200 }
       storage.own.clear_items_inside()`);

@@ -560,7 +560,8 @@ export function planOutpost(site: Site, ground: Ground, field: Patch, ore: "iron
   const stands = planned(site.stages);
   ground.take(stands, 0);
   const columns = smelterField(ground, ore === "iron" ? "i" : "c", field.box, 20, "steel-furnace");
-  const rows = columns.flatMap((c) => c.rows);
+  // Poles that take no wood: the makings are carried from the stores at home.
+  const rows = columns.flatMap((c) => c.rows).map((row) => row.map((e) => (e.name === "small-electric-pole" ? { ...e, name: "medium-electric-pole" } : e)));
   if (rows.length === 0) {
     throw new Error(`no smelter fits on the field at ${at(field.middle)}`);
   }

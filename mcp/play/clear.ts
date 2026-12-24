@@ -107,7 +107,7 @@ async function creep(p: Player, cx: number, cy: number, radius: number): Promise
     // Worms reach further than turrets: with their rounds in, the turrets stand alone and the character waits out of range.
     const worms = structures.filter((e) => e.type === "turret" && far(e.position, stand) < 27).length;
     const back = { x: stand.x + u.x * 11, y: stand.y + u.y * 11 };
-    if (worms > 1) {
+    if (worms > 0) {
       await quietly(p.go(back, 2));
     }
     for (let s = 0; s < 60; s++) {
@@ -119,7 +119,7 @@ async function creep(p: Player, cx: number, cy: number, radius: number): Promise
         await p.wait(30, undefined, 40);
         await quietly(p.go(stand, 2));
       }
-      if (s % (worms > 1 ? 24 : 8) === 7 && (await p.check()).health > 180) {
+      if (s % (worms > 0 ? 24 : 8) === 7 && (await p.check()).health > 180) {
         await quietly(p.go(stand, 2));
         line = (await mine()).filter((e) => far(e, p.position) < 9.5);
         for (const e of line.filter((e) => (e.holds?.["firearm-magazine"] ?? 0) < 5)) {
@@ -128,7 +128,7 @@ async function creep(p: Player, cx: number, cy: number, radius: number): Promise
         if (line.length < 4) {
           await setDown(front, u, LINE - line.length);
         }
-        if (worms > 1) {
+        if (worms > 0) {
           await quietly(p.go(back, 2));
         }
       }

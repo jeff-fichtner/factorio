@@ -3,3 +3,5 @@
 {"kind":"run","event":"started","at":"2026-12-23T13:55:14.512Z","game":"4790e12c","seed":1014,"tick":68,"name":"rocket-2","fair":true}
 {"kind":"run","event":"loaded","at":"2026-12-23T14:51:11.390Z","game":"4790e12c","seed":1014,"tick":7075999,"name":"rocket-2","fair":true}
 {"kind":"run","event":"ended","at":"2026-12-23T15:28:53.543Z","game":"4790e12c","seed":1014,"tick":10371903,"name":"rocket-2","fair":true}
+{"kind":"run","event":"started","at":"2026-12-24T10:02:23.777Z","game":"01aa29b3","seed":2323391180,"tick":127,"name":"rocket-3","fair":true}
+{"kind":"run","event":"ended","at":"2026-12-24T10:44:08.427Z","game":"01aa29b3","seed":2323391180,"tick":5229160,"name":"rocket-3","fair":true}

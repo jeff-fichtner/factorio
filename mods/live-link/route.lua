@@ -74,7 +74,7 @@ return function(link)
       local key = x .. "," .. y
       if free[key] == nil then
         local at = { x = x + 0.5, y = y + 0.5 }
-        local ok = surface.can_place_entity{ name = proto.name, position = at, force = force, build_check_type = defines.build_check_type.manual }
+        local ok = link.can_place(surface, force, proto.name, at, nil, "manual")
           and not taken(surface, force, at)
         -- A pipe joins whatever fluid it touches: keep it off its neighbours, but for the two ends.
         if ok and is_pipe and not (x == from.x and y == from.y) and not (x == to.x and y == to.y) then
@@ -216,8 +216,7 @@ return function(link)
         for dy = -r, r do
           local p = { x = math.floor(at.x) + dx + size, y = math.floor(at.y) + dy + size }
           local d = distance(p, of)
-          if d < far and distance(p, at) <= within
-            and surface.can_place_entity{ name = proto.name, position = p, force = force, build_check_type = defines.build_check_type.manual }
+          if d < far and distance(p, at) <= within and link.can_place(surface, force, proto.name, p, nil, "manual")
             and not taken(surface, force, p) then
             best, far = p, d
           end
@@ -337,7 +336,7 @@ return function(link)
           local pickup, drop = turn(proto.inserter_pickup_position, step.d), turn(proto.inserter_drop_position, step.d)
           if inside({ x = at.x + pickup.x, y = at.y + pickup.y }, from) and inside({ x = at.x + drop.x, y = at.y + drop.y }, to)
             and distance(at, middle) < far
-            and surface.can_place_entity{ name = proto.name, position = at, direction = step.d, force = force, build_check_type = defines.build_check_type.manual }
+            and link.can_place(surface, force, proto.name, at, step.d, "manual")
             and not taken(surface, force, at) then
             best, far = { name = proto.name, position = at, direction = step.d, item = item.name }, distance(at, middle)
           end

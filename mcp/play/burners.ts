@@ -1,10 +1,8 @@
 import type { Entity, Player } from "./player.ts";
 
-const STONE_CHEST = "-43.5,-16.5";
-
 /** One tour of the hand-fed burners: takes the plates and tops up the fuel. */
 export async function tour(p: Player): Promise<void> {
-  const all = await p.survey();
+  const all = (await p.survey()).filter(p.home);
   const burners = all.filter((e) => e.name === "burner-mining-drill" || e.name === "stone-furnace" || e.name === "boiler");
   const fuel = burners.length * 8;
   for (const chest of all.filter((e) => e.name === "iron-chest" && (e.holds?.coal ?? 0) >= 20)) {
@@ -46,7 +44,7 @@ export async function until(p: Player, items: Record<string, number>): Promise<v
     }
     const stone = short.find(([name]) => name === "stone");
     if (stone !== undefined) {
-      const chest = p.standing.get(STONE_CHEST);
+      const chest = [...p.standing.values()].find((e) => e.name === "iron-chest" && p.home(e) && (e.holds?.stone ?? 0) > 0);
       if (chest !== undefined) {
         await p.take(chest);
       }

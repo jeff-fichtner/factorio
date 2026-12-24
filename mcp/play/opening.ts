@@ -1,30 +1,44 @@
 import { tour } from "./burners.ts";
-import { near } from "./factory.ts";
 import { at, clock, Player, type Plan } from "./player.ts";
 
 const say = async (p: Player, what: string) => { const s = await p.check(); console.log(clock(s.tick), what, JSON.stringify(s.inventory)); };
 
-const smelter = (x: number, y: number, up: boolean): Plan[] => [
-  { name: "burner-mining-drill", x, y, direction: up ? 0 : 8 }, { name: "stone-furnace", x, y: up ? y - 2 : y + 2 },
-];
-const order: Plan[][] = [
-  smelter(20, 48, true), smelter(22, 48, true), smelter(24, 48, true),
-  [{ name: "iron-chest", x: -20.5, y: 46.5 }, { name: "burner-mining-drill", x: -22, y: 47, direction: 4 }],
-  smelter(28, 44, true), smelter(4, 57, true),
-  [{ name: "iron-chest", x: -20.5, y: 43.5 }, { name: "burner-mining-drill", x: -22, y: 44, direction: 4 }],
-  smelter(30, 44, true), smelter(6, 57, true), smelter(18, 44, true), smelter(8, 57, true),
-];
-
-
 const COST: Record<string, { "iron-plate": number; stone: number }> = {
   "burner-mining-drill": { "iron-plate": 9, stone: 5 }, "stone-furnace": { "iron-plate": 0, stone: 5 }, "iron-chest": { "iron-plate": 8, stone: 0 },
 };
-/** Burner drills feeding furnaces, grown from their own plates; coal into chests. Goes on until all of it stands. */
-export async function burners(p: Player): Promise<void> {
-  for (const unit of order) {
+/** Plates with neither a drill nor a furnace to begin from: a furnace of stone, and ore dug by hand. Answers once it holds that many. */
+async function byHand(p: Player, unit: Plan[], plates: number): Promise<void> {
+  const place = unit.find((e) => e.name === "stone-furnace")!;
+  if ((await p.have("stone-furnace")) === 0) {
+    await p.gather("stone", Math.max(0, 5 - (await p.have("stone"))));
+    await p.craft({ "stone-furnace": 1 });
+  }
+  const furnace = p.standing.get(at(place)) ?? await p.build(place);
+  if (furnace === undefined) {
+    throw new Error(`no furnace can stand at ${at(place)}`);
+  }
+  await p.gather("coal", Math.max(0, 5 - (await p.have("coal"))));
+  await p.put(furnace, { coal: 5 }, "fuel");
+  await p.go(place, 8);
+  await p.gather("iron-ore", plates);
+  await p.put(furnace, { "iron-ore": plates });
+  await p.wait(plates * 3.2 + 2);
+  await p.take(furnace);
+}
+
+/** The units that always go up, and the plates in hand that make more of them needless: they pay for the first boiler with its engines, pump and pipes. */
+const LEAST = 8, ENOUGH = { "iron-plate": 320, "copper-plate": 60 };
+
+/** Burner drills feeding furnaces, grown from their own plates; coal into chests. Goes on until all of it stands or there are plates enough for power. */
+export async function burners(p: Player, order: Plan[][]): Promise<void> {
+  for (const [i, unit] of order.entries()) {
+    const has = await p.inventory();
+    if (i >= LEAST && Object.entries(ENOUGH).every(([plate, n]) => (has[plate] ?? 0) >= n)) {
+      return;
+    }
     const todo = p.missing(unit);
     // Electric drills on the coal make the hand-fed ones there needless.
-    if (todo.length === 0 || (unit[0]!.name === "iron-chest" && p.standing.has("-14.5,41.5"))) {
+    if (todo.length === 0 || (unit[0]!.name === "iron-chest" && [...p.standing.values()].some((e) => e.name === "iron-chest" && p.home(e) && (e.holds?.coal ?? 0) > 200))) {
       continue;
     }
     for (let tries = 0; ; tries++) {
@@ -44,7 +58,7 @@ export async function burners(p: Player): Promise<void> {
         }
       }
       if ((held.stone ?? 0) < stone) {
-        const chest = p.standing.get("-43.5,-16.5");
+        const chest = [...p.standing.values()].find((e) => e.name === "iron-chest" && p.home(e) && (e.holds?.stone ?? 0) > 0);
         const drawn = chest === undefined ? {} : await p.take(chest);
         if ((drawn.stone ?? 0) < stone) {
           await p.gather("stone", 60);
@@ -54,7 +68,7 @@ export async function burners(p: Player): Promise<void> {
         break;
       }
       // What a razed base left in its chests comes before what the burners make.
-      for (const chest of [...p.standing.values()].filter((e) => e.name === "iron-chest" && near(e) && (e.holds?.["iron-plate"] ?? 0) > 0)) {
+      for (const chest of [...p.standing.values()].filter((e) => e.name === "iron-chest" && p.home(e) && (e.holds?.["iron-plate"] ?? 0) > 0)) {
         if ((await p.have("iron-plate")) < iron) {
           await p.take(chest, { "iron-plate": Math.min(200, chest.holds!["iron-plate"]!) });
         }
@@ -63,7 +77,10 @@ export async function burners(p: Player): Promise<void> {
         break;
       }
       await tour(p);
-      if ((await p.have("iron-plate")) < iron) {
+      if (tries > 2 && (await p.have("iron-plate")) < iron && ![...p.standing.values()].some((e) => e.name.endsWith("mining-drill") && p.home(e))) {
+        // Nothing digs any more and nothing lies about: a razed factory begins again with bare hands.
+        await byHand(p, order[0]!, iron);
+      } else if ((await p.have("iron-plate")) < iron) {
         await p.wait(20);
       }
     }

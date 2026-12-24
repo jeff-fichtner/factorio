@@ -1,4 +1,4 @@
-# factorio-live MCP server
+# The Factorio MCP server
 
 Plays, reads and changes a Factorio game through the Live Link mod (`../mods/live-link`). The
 game opens a Lua UDP socket on this computer when started with `--enable-lua-udp <port>`; the mod
@@ -30,8 +30,12 @@ They live in `.env` (not in git; `.env.example` lists them). Registered with Cla
 claude mcp add --scope user factorio-live -- node --env-file=C:/dev/games/factorio/mcp/.env C:/dev/games/factorio/mcp/src/server.ts
 ```
 
-A server for the AI's own game is a second registration of the same files, with its own settings file
-(`.env.own`, not in git) and its own port.
+A server for the AI's own game is a second registration of the same files, named `factorio-ai`, with its own settings file
+(`.env.own`, not in git) and its own port:
+
+```
+claude mcp add --scope user factorio-ai -- node --env-file=C:/dev/games/factorio/mcp/.env.own C:/dev/games/factorio/mcp/src/server.ts
+```
 
 ## The AI's own game
 - `game_status` tells apart: running, not answering (loading, paused, stuck), crashed, not running, and

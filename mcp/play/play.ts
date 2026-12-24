@@ -126,6 +126,9 @@ const say = (what: string) => console.log(clock(p.tick), what);
 /** Faults the next step can get over: what biters destroyed since the last look is not there to be walked to or filled. */
 const passing = (error: unknown) => error instanceof GameError || error instanceof Full || /could not walk|no way off|no way over|not enough to make more|nothing else gives|no answer from the game/.test((error as Error).message);
 
+/** Where the character died. */
+const deaths: Point[] = [];
+
 /** After a death: up again, to the bag if nothing stands near it, and the gun back in hand. */
 async function recover(): Promise<void> {
   await p.begin(SPEED, 100_000);
@@ -136,6 +139,10 @@ async function recover(): Promise<void> {
   for (const bag of bags) {
     // Medium biters roam between the nests by then, and the walk costs more than a bag holds.
     if (late && !p.home(bag.position)) {
+      continue;
+    }
+    if (deaths.filter((d) => far(d, bag.position) < 60).length > 1) {
+      console.log(`  a bag at ${Math.round(bag.position.x)},${Math.round(bag.position.y)} is left: that place has killed twice`);
       continue;
     }
     const foes = await p.op<{ entities: Record<string, unknown> }>("find", { near: bag.position, radius: 30, force: "enemy", limit: 20 });
@@ -174,9 +181,13 @@ async function nests(within = WATCHED): Promise<Point[]> {
   const all = await nestsRound(p, site.middle, 900);
   return all.filter((n) => apart(site.home, n) < within || (within === WATCHED && inFields(n)));
 }
-const inFields = (n: Point) => (site.wells !== undefined && apart(site.wells, n) < TOO_NEAR) || (site.outpost !== undefined && p.tick > DIG * HOUR && onTheWay(site.outpost, n));
+const inFields = (n: Point) => atTheOil(n) || (site.outpost !== undefined && p.tick > DIG * HOUR && onTheWay(site.outpost, n));
+/** How near to a pole or a pipe a nest falls on whoever builds or mends it. */
+const BESIDE_A_LINE = 45;
 /** Whether a nest stands where a trip leads: at the outpost or at a pole on the way there. */
-const onTheWay = (o: Outpost, n: Point) => apart(o.box, n) < TOO_NEAR || o.line.some((e) => far(e, n) < 45);
+const onTheWay = (o: Outpost, n: Point) => apart(o.box, n) < TOO_NEAR || o.line.some((e) => far(e, n) < BESIDE_A_LINE);
+/** Whether a nest stands at the wells or beside their pipes and poles. */
+const atTheOil = (n: Point) => site.wells !== undefined && (apart(site.wells, n) < TOO_NEAR || site.stages.find((s) => s.name === "wells")!.plan!.some((e) => far(e, n) < BESIDE_A_LINE));
 
 async function makings(items: Items): Promise<Items> {
   const held = await p.inventory();
@@ -410,8 +421,8 @@ async function step(): Promise<boolean> {
     // Waits for the rounds.
   } else if (stage?.reach !== undefined) {
     lacking = await sweep(known.filter((n) => apart(site.home, n) < stage.reach!), stage.kit!);
-  } else if (stage?.name === "wells" && known.some((n) => apart(site.wells!, n) < TOO_NEAR)) {
-    lacking = await sweep(known.filter((n) => apart(site.wells!, n) < TOO_NEAR), KIT);
+  } else if (stage?.name === "wells" && known.some(atTheOil)) {
+    lacking = await sweep(known.filter(atTheOil), KIT);
   } else if (stage?.plan !== undefined) {
     f.keep = {};
     const todo = p.missing(stage.plan);
@@ -472,6 +483,7 @@ while (Date.now() < until && !finished) {
   } catch (error) {
     if (error instanceof Died) {
       console.log(clock(p.tick), "died at", Math.round(p.position.x), Math.round(p.position.y));
+      deaths.push({ ...p.position });
       if (sweeping.length > 0) {
         // The nest won: the factory gets an hour of care before the next try, instead of one lost kit after another.
         sweeping = [];

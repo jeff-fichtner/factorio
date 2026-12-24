@@ -34,7 +34,7 @@ export function boiler(n: number, row: "top" | "bottom"): Plan[] {
   return [
     { name: "boiler", x, y: 2.5 * side, direction: row === "top" ? N : S }, { name: "burner-inserter", x, y: side, direction: row === "top" ? S : N, items: { coal: 2 } },
     { name: "steam-engine", x, y: 6 * side, direction: N }, { name: "pipe", x, y: 9 * side }, { name: "steam-engine", x, y: 12 * side, direction: N },
-    ...(n % 2 === 0 ? [small(x + 1, 9 * side)] : []),
+    ...(n % 2 === 0 ? [small(x - 1, 9 * side)] : []),
   ];
 }
 /** The pipe along the east end, which gives water to both rows. */

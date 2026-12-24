@@ -3,7 +3,8 @@ import type { Plan } from "./player.ts";
 
 /** How far a pole's wire reaches, and how far from its middle it feeds what stands there, in tiles. */
 export const POLES: Record<string, { wire: number; feeds: number }> = { "small-electric-pole": { wire: 7.5, feeds: 2.5 }, "medium-electric-pole": { wire: 9, feeds: 3.5 } };
-const NEEDS_POWER = /^(electric-mining-drill|assembling-machine-\d|chemical-plant|oil-refinery|lab|inserter|fast-inserter|pumpjack|rocket-silo|radar|pump)$/;
+/** What takes power, and the engines that give it. */
+const NEEDS_A_POLE = /^(steam-engine|electric-mining-drill|assembling-machine-\d|chemical-plant|oil-refinery|lab|inserter|fast-inserter|pumpjack|rocket-silo|radar|pump)$/;
 
 const feeds = (pole: Plan, e: Plan): boolean => {
   const [w, h] = size(e);
@@ -28,8 +29,8 @@ export function wiring(plan: Plan[]): { live: Plan[]; dark: Plan[] } {
   return { live, dark: [...dark] };
 }
 
-/** What of a layout has no power, going by its poles. */
+/** What of a layout is not wired in, going by its poles. */
 export function withoutPower(plan: Plan[]): Plan[] {
   const { live } = wiring(plan);
-  return plan.filter((e) => NEEDS_POWER.test(e.name) && !live.some((pole) => feeds(pole, e)));
+  return plan.filter((e) => NEEDS_A_POLE.test(e.name) && !live.some((pole) => feeds(pole, e)));
 }

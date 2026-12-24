@@ -126,6 +126,7 @@ local function resolve(v)
     if object == nil then
       error("handle " .. tostring(v["$handle"]) .. " is not known: handles do not survive a load, and old ones are dropped")
     end
+    link.must_see(object)
     return object
   end
   local out = {}
@@ -139,9 +140,7 @@ end
 -- rendering, settings, defines, storage, remote, commands) or a handle.
 local function root(target)
   if type(target) == "table" then
-    local object = resolve(target)
-    link.must_see(object)
-    return object
+    return resolve(target)
   end
   if type(target) ~= "string" then
     error("target must be a global's name or a handle")
@@ -573,14 +572,21 @@ OPS.screenshot = function(request)
   if player == nil then
     error("a picture needs a game with a window: no player is here to render it")
   end
+  local surface = request.surface and game.surfaces[request.surface] or player.surface
+  local position = request.position and position_of(request.position) or player.position
+  local resolution, zoom = request.resolution or { x = 1280, y = 720 }, request.zoom or 1
+  local across, down = resolution.x / 64 / zoom, resolution.y / 64 / zoom
+  if not link.looked_at(surface, { left = position.x - across, right = position.x + across, top = position.y - down, bottom = position.y + down }) then
+    error("refused: the picture would show ground nobody looks at, and the run is played fairly")
+  end
   local path = "live-link/" .. request.name .. ".png"
   game.take_screenshot{
     player = player,
     by_player = player,
-    surface = request.surface or player.surface,
-    position = request.position and position_of(request.position) or nil,
-    resolution = request.resolution or { x = 1280, y = 720 },
-    zoom = request.zoom or 1,
+    surface = surface,
+    position = position,
+    resolution = resolution,
+    zoom = zoom,
     path = path,
     show_gui = request.show_gui or false,
     show_entity_info = request.show_entity_info ~= false,
@@ -609,9 +615,13 @@ OPS.mine = function(request)
   local player = actor_of(request)
   local entity = resolve(request.entity)
   if entity == nil and request.position ~= nil then
+    local position = position_of(request.position)
+    if link.off_map(player.surface, position) then
+      error("that place is not on the map yet")
+    end
     -- What a player clicking there would mine: a building on top before the ore under it, never a character.
-    for _, found in pairs(player.surface.find_entities_filtered{ position = position_of(request.position) }) do
-      if found.type ~= "character" and found.minable and (entity == nil or entity.type == "resource") then
+    for _, found in pairs(player.surface.find_entities_filtered{ position = position }) do
+      if found.type ~= "character" and found.minable and not link.hidden(found) and (entity == nil or entity.type == "resource") then
         entity = found
       end
     end
@@ -749,7 +759,7 @@ local function problems_of(surface, force, layout, resource)
     local proto = prototypes.entity[e.name]
     if link.off_map(surface, e.position) then
       problems[#problems + 1] = { entity = i, name = e.name, problem = "not on the map yet" }
-    elseif not surface.can_place_entity{ name = e.name, position = e.position, direction = e.direction, force = force, build_check_type = defines.build_check_type.manual } then
+    elseif not link.can_place(surface, force, e.name, e.position, e.direction, "manual") then
       problems[#problems + 1] = { entity = i, name = e.name, problem = "blocked" }
     elseif proto.type == "mining-drill" then
       local r = proto.mining_drill_radius
@@ -793,11 +803,15 @@ OPS.fit = function(request)
   local points = {}
   if site.resource ~= nil then
     for _, r in pairs(surface.find_entities_filtered{ position = center, radius = radius, type = "resource", name = site.resource }) do
-      points[#points + 1] = r.position
+      if not link.off_map(surface, r.position) then
+        points[#points + 1] = r.position
+      end
     end
   elseif site.tile_layer ~= nil then
     for _, t in pairs(surface.find_tiles_filtered{ position = center, radius = radius, collision_mask = site.tile_layer }) do
-      points[#points + 1] = { x = t.position.x + 0.5, y = t.position.y + 0.5 }
+      if not link.off_map(surface, t.position) then
+        points[#points + 1] = { x = t.position.x + 0.5, y = t.position.y + 0.5 }
+      end
     end
   else
     local r = math.ceil(radius)
@@ -854,7 +868,7 @@ OPS.place = function(request)
     if ghost and not link.on_map(game.forces[force], surface, e.position) then
       error("entity " .. i .. " (" .. e.name .. ") is somewhere not on the map yet")
     end
-    if not surface.can_place_entity{ name = e.name, position = e.position, direction = e.direction, force = force, build_check_type = defines.build_check_type[ghost and "manual_ghost" or "script"] } then
+    if not link.can_place(surface, force, e.name, e.position, e.direction, ghost and "manual_ghost" or "script") then
       error("entity " .. i .. " (" .. e.name .. ") cannot be placed at " .. e.position.x .. "," .. e.position.y)
     end
   end

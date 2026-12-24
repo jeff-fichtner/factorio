@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { apart, Ground } from "../play/ground.ts";
 import { far, type Point } from "../play/player.ts";
-import { bestField, oilFields } from "../play/scout.ts";
+import { bestFields, oilFields } from "../play/scout.ts";
 import { addWells, planOutpost, planSite, type Site } from "../play/site.ts";
 
 /** Maps of practice games as the terrain tool draws them, charted far around: the ground a site is planned on in the tests. */
@@ -18,7 +18,7 @@ export function sited(seed: string): { site: Site; wide: Ground } {
   const start = new Ground(-START, -START, rows.slice(-START - top, START - top).map((row) => row.slice(-START - left, START - left)));
   const site = planSite(start, { spawn: { x: 0, y: 0 }, nests: nests.filter((n) => far(n, { x: 0, y: 0 }) < START) });
   const ground = new Ground(left, top, rows);
-  addWells(site, ground, bestField(oilFields(ground), site.middle, nests, 6)!);
-  site.outpost = planOutpost(site, ground, bestField(ground.patches("i").filter((f) => f.tiles > 300 && apart(site.home, f.middle) > 40), site.middle, nests, 600)!, "iron", nests);
+  addWells(site, ground, bestFields(oilFields(ground), site.middle, nests, 6)[0]!);
+  site.outpost = planOutpost(site, ground, bestFields(ground.patches("i").filter((f) => f.tiles > 300 && apart(site.home, f.middle) > 40), site.middle, nests, 600)[0]!, "iron", nests);
   return { site, wide: new Ground(left, top, rows) };
 }

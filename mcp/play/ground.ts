@@ -84,6 +84,11 @@ export class Ground {
     return new Ground(box.left, box.top, rows);
   }
 
+  /** The same land with nothing planned on it. */
+  bare(): Ground {
+    return new Ground(this.box.left, this.box.top, this.#rows);
+  }
+
   at(x: number, y: number): string {
     return this.#rows[y - this.box.top]?.[x - this.box.left] ?? "?";
   }

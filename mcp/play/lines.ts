@@ -9,6 +9,7 @@ const N = 0, E = 4, S = 8, W = 12;
 const STEPS = [[0, -1, N, S], [1, 0, E, W], [0, 1, S, N], [-1, 0, W, E]] as const;
 
 /** No line or pipe leads there over the ground there is. */
+/** Nothing leads to a place, or it has no room for what is to stand there. */
 export class NoWay extends Error {}
 
 /** A heap by cost: the cheapest out first. */
@@ -131,7 +132,7 @@ export function pipeLine(ground: Ground, from: Tile, goals: Map<string, unknown>
   interface Node { x: number; y: number; dir: number; cost: number; before?: Node; hop?: number }
   const targets = [...goals.keys()].map((k) => k.split(",").map(Number) as Tile);
   if (targets.length === 0) {
-    throw new Error(`nowhere to lead a pipe from ${from[0]},${from[1]}`);
+    throw new NoWay(`nowhere to lead a pipe from ${from[0]},${from[1]}`);
   }
   const PER_TILE = 0.35;
   const guess = (x: number, y: number) => {

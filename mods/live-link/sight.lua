@@ -31,8 +31,9 @@ return function(link)
       end
     end
     for _, entity in pairs(surface.find_entities_filtered{ type = LASTING, area = { { left * 32, top * 32 }, { (right + 1) * 32, (bottom + 1) * 32 } } }) do
-      if entity.force ~= force then
-        local cx, cy = chunk_of(entity.position)
+      local cx, cy = chunk_of(entity.position)
+      -- The search also answers what stands outside and reaches in: that is written down with its own chunk.
+      if entity.force ~= force and cx >= left and cx <= right and cy >= top and cy <= bottom then
         local key = key_of(surface, cx, cy)
         storage.seen[key] = storage.seen[key] or {}
         table.insert(storage.seen[key], { name = entity.name, type = entity.type, position = entity.position, force_name = entity.force.name, seen_tick = game.tick })
@@ -170,12 +171,72 @@ return function(link)
     return out
   end
 
+  -- Whether all of a box is on the map and looked at, for whoever plays a fair run.
+  link.looked_at = function(surface, box)
+    local force = fair_force()
+    if force == nil then
+      return true
+    end
+    for cx = math.floor(box.left / 32), math.floor(box.right / 32) do
+      for cy = math.floor(box.top / 32), math.floor(box.bottom / 32) do
+        local at = { x = cx * 32, y = cy * 32 }
+        if not link.on_map(force, surface, at) or not link.in_sight(force, surface, at) then
+          return false
+        end
+      end
+    end
+    return true
+  end
+
+  -- The ground an entity takes at a place, turned by quarter turns.
+  local function box_of(name, position, direction)
+    local box = prototypes.entity[name].collision_box
+    local left, top, right, bottom = box.left_top.x, box.left_top.y, box.right_bottom.x, box.right_bottom.y
+    for _ = 1, math.floor((direction or 0) / 4) do
+      left, top, right, bottom = -bottom, left, -top, right
+    end
+    return { left = position.x + left, top = position.y + top, right = position.x + right, bottom = position.y + bottom }
+  end
+
+  -- Whether an entity can stand at a place, as the map shows it to whoever plays a fair run: what was last seen there is in
+  -- the way, what has come since where nobody looks is not.
+  link.can_place = function(surface, force, name, position, direction, check)
+    local free = surface.can_place_entity{ name = name, position = position, direction = direction, force = force, build_check_type = defines.build_check_type[check] }
+    if fair_force() == nil then
+      return free
+    end
+    local box = box_of(name, position, direction)
+    for _, corner in ipairs({ { box.left, box.top }, { box.right, box.top }, { box.left, box.bottom }, { box.right, box.bottom } }) do
+      if link.off_map(surface, corner) then
+        return false
+      end
+    end
+    if free then
+      for _, one in ipairs(link.remembered(surface, { left = box.left - 8, top = box.top - 8, right = box.right + 8, bottom = box.bottom + 8 }, {})) do
+        local its = box_of(one.name, one.position)
+        if its.left < box.right and its.right > box.left and its.top < box.bottom and its.bottom > box.top then
+          return false
+        end
+      end
+      return true
+    end
+    local area, layers = { { box.left, box.top }, { box.right, box.bottom } }, prototypes.entity[name].collision_mask.layers
+    local unseen = false
+    for _, entity in pairs(surface.find_entities_filtered{ area = area, collision_mask = layers }) do
+      if not link.hidden(entity) then
+        return false
+      end
+      unseen = true
+    end
+    return unseen and surface.count_tiles_filtered{ area = area, collision_mask = layers, limit = 1 } == 0
+  end
+
   -- Reading by name ---------------------------------------------------------------------------
 
   -- Methods of a surface that answer with entities or tiles: those the map does not show are left out.
   local FINDS = {
     find_entities = true, find_entities_filtered = true, find_entity = true, find_enemy_units = true, find_units = true,
-    find_nearest_enemy = true, find_nearest_enemy_entity_with_owner = true, find_tiles_filtered = true, get_entities_with_force = true, get_connected_tiles = true,
+    find_nearest_enemy = true, find_nearest_enemy_entity_with_owner = true, find_tiles_filtered = true, get_entities_with_force = true,
   }
   local COUNTS = { count_entities_filtered = "find_entities_filtered", count_tiles_filtered = "find_tiles_filtered" }
   -- Those that tell of one place, given first or as position.
@@ -185,11 +246,14 @@ return function(link)
   -- What a player can learn of another force.
   local OF_OTHERS = { get_evolution_factor = true, get_evolution_factor_by_time = true, get_evolution_factor_by_pollution = true, get_evolution_factor_by_killing_spawners = true, is_enemy = true, is_friend = true, get_friend = true, get_cease_fire = true }
 
-  -- Whether a value is an entity or a tile the map does not show.
+  -- Whether a value is an entity, a group of units or a tile the map does not show.
   link.unseen = function(value)
     local class = object_name(value)
     if class == "LuaEntity" then
       return link.hidden(value)
+    elseif class == "LuaCommandable" then
+      local force = fair_force()
+      return force ~= nil and value.valid and value.force ~= force and not link.in_sight(force, value.surface, value.position)
     elseif class == "LuaTile" then
       return value.valid and link.off_map(value.surface, value.position)
     end
@@ -218,7 +282,7 @@ return function(link)
     error("refused: the run " .. storage.run.name .. " is played fairly, and " .. what, 0)
   end
 
-  -- Fails where a fair run asks for an entity or tile the map does not show.
+  -- Fails where a fair run asks for something the map does not show.
   link.must_see = function(value)
     if link.unseen(value) then
       refuse("that is not on the map as it was last seen")
@@ -232,9 +296,24 @@ return function(link)
     local function run(name)
       return object[name](table.unpack(args, 1, count))
     end
+    -- What a filter finds and the map shows, up to the filter's limit: the game would count what is hidden towards it.
+    local function filtered(name)
+      local filter = {}
+      for k, one in pairs(args[1] or {}) do
+        filter[k] = one
+      end
+      filter.limit = nil
+      local found = shown(object[name](filter))
+      for i = #found, (args[1] and args[1].limit or #found) + 1, -1 do
+        found[i] = nil
+      end
+      return found
+    end
     if class == "LuaSurface" then
       if COUNTS[method] then
-        return table.pack(#shown(run(COUNTS[method])))
+        return table.pack(#filtered(COUNTS[method]))
+      elseif method == "find_entities_filtered" or method == "find_tiles_filtered" then
+        return table.pack(filtered(method))
       elseif PLACES[method] then
         local at = args[1]
         if type(at) == "number" then
@@ -252,7 +331,11 @@ return function(link)
     elseif class == "LuaForce" and object ~= fair_force() and not OF_OTHERS[method] then
       refuse(method .. " tells of another force what no player sees")
     end
-    return table.pack(shown(run(method)))
+    local answers = table.pack(run(method))
+    for i = 1, answers.n do
+      answers[i] = shown(answers[i])
+    end
+    return answers
   end
 
   -- Whether an event tells of something the map does not show.

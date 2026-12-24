@@ -432,6 +432,8 @@ return function(link)
       local entity = want.entity
       if not entity.valid then
         return true, "the entity is gone"
+      elseif link.hidden(entity) then
+        return true, "the entity is out of sight"
       end
       for name, count in pairs(want.holds or {}) do
         if entity.get_item_count(name) < count then

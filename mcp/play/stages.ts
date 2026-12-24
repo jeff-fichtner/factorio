@@ -79,7 +79,7 @@ export function stagesOf(parts: Record<string, Plan[]>, posts: Plan[][]): Stage[
   guns(0.12, 0.35, "electric-mining-drill");
   build("magazines");
   build("iron 1");
-  out.push({ name: "nests further off", after: "electric-mining-drill", reach: 230, kit: { "gun-turret": 16, "firearm-magazine": 350 } });
+  out.push({ name: "nests further off", after: "electric-mining-drill", reach: 170, kit: { "gun-turret": 16, "firearm-magazine": 350 } });
   build("gears and red");
   build("more coal");
   build("coal belt drills");

@@ -1,5 +1,6 @@
 import { Ground, type Patch } from "./ground.ts";
-import { clock, far, mustGoOn, type Player, type Point } from "./player.ts";
+import { NoWay } from "./lines.ts";
+import { at, clock, far, mustGoOn, type Player, type Point } from "./player.ts";
 import type { Site } from "./site.ts";
 
 /** Finding what lies beyond the ground the game begins with: on foot at first, later from what the radars add to the map. */
@@ -29,10 +30,26 @@ const offLine = (p: Point, a: Point, b: Point): number => {
   return far(p, { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) });
 };
 
-/** The field worth its way: near, large, and with few nests about it and on the way there. */
-export function bestField(fields: Patch[], from: Point, nests: Point[], enough: number): Patch | undefined {
+/** Fields by what their way is worth: near, large, and with few nests about them and on the way there. */
+export function bestFields(fields: Patch[], from: Point, nests: Point[], enough: number): Patch[] {
   const cost = (f: Patch) => far(f.middle, from) * (2 - Math.min(1, f.tiles / enough)) + 60 * nests.filter((n) => far(n, f.middle) < 70).length + 30 * nests.filter((n) => offLine(n, from, f.middle) < 50).length;
-  return [...fields].sort((a, b) => cost(a) - cost(b))[0];
+  return [...fields].sort((a, b) => cost(a) - cost(b));
+}
+
+/** The first of these fields a plan can be made on. One that nothing leads to, or that has no room, is passed over. */
+export function firstThatFits(fields: Patch[], plan: (field: Patch) => void): Patch | undefined {
+  return fields.find((field) => {
+    try {
+      plan(field);
+      return true;
+    } catch (error) {
+      if (!(error instanceof NoWay)) {
+        throw error;
+      }
+      console.log(`  the field at ${at({ x: Math.round(field.middle.x), y: Math.round(field.middle.y) })} is passed over: ${error.message}`);
+      return false;
+    }
+  });
 }
 
 export const oilFields = (ground: Ground): Patch[] => ground.patches("O").filter((f) => f.tiles >= 3);

@@ -6,10 +6,10 @@ import { comeHome, stands, trip } from "./outpost.ts";
 import { Factory, waitsFor } from "./factory.ts";
 import { apart, Ground } from "./ground.ts";
 import { burners } from "./opening.ts";
-import { bestField, nestsRound, oilFields, scout, wideGround } from "./scout.ts";
+import { bestFields, firstThatFits, nestsRound, oilFields, scout, wideGround } from "./scout.ts";
 import { addWells, isHome, planOutpost, planSite, type Outpost, type Site } from "./site.ts";
 import { Library } from "../src/library.ts";
-import { add, clock, Died, far, Full, Player, type Entity, type Items, type Point } from "./player.ts";
+import { add, at, clock, Died, far, Full, Player, type Entity, type Items, type Point } from "./player.ts";
 import { research, type Stage } from "./stages.ts";
 
 /**
@@ -99,15 +99,15 @@ async function explore(done: Set<string>): Promise<void> {
   const search = async () => {
     const ground = await wideGround(p, site);
     const known = await nestsRound(p, site.middle, 900);
-    const oil = seeksOil ? bestField(oilFields(ground), site.middle, known, 6) : undefined;
+    const oil = seeksOil ? firstThatFits(bestFields(oilFields(ground), site.middle, known, 6), (field) => addWells(site, ground, field)) : undefined;
     if (oil !== undefined) {
-      addWells(site, ground, oil);
       say(`oil: ${oil.tiles} wells ${Math.round(far(oil.middle, site.middle))} tiles off, at ${Math.round(oil.middle.x)},${Math.round(oil.middle.y)}`);
       refresh();
     }
-    const iron = seeksIron ? bestField(ground.patches("i").filter((e) => e.tiles > 300 && apart(site.home, e.middle) > 40), site.middle, known, 600) : undefined;
+    const iron = seeksIron ? firstThatFits(bestFields(ground.patches("i").filter((e) => e.tiles > 300 && apart(site.home, e.middle) > 40), site.middle, known, 600), (field) => {
+      site.outpost = planOutpost(site, ground, field, "iron", known);
+    }) : undefined;
     if (iron !== undefined) {
-      site.outpost = planOutpost(site, ground, iron, "iron", known);
       say(`the next iron: ${iron.tiles} tiles of it ${Math.round(far(iron.middle, site.middle))} tiles off, at ${Math.round(iron.middle.x)},${Math.round(iron.middle.y)}`);
     }
   };
@@ -128,14 +128,18 @@ const say = (what: string) => console.log(clock(p.tick), what);
 /** Faults the next step can get over: what biters destroyed since the last look is not there to be walked to or filled. */
 const passing = (error: unknown) => error instanceof GameError || error instanceof Full || /could not walk|no way off|no way over|not enough to make more|nothing else gives|no answer from the game/.test((error as Error).message);
 
-/** Where the character died. */
+/** Where the character died, by the bags it left. */
 const deaths: Point[] = [];
 
 /** After a death: up again, to the bag if nothing stands near it, and the gun back in hand. */
 async function recover(): Promise<void> {
   await p.begin(SPEED, 100_000);
-  const { entities } = await p.op<{ entities: Record<string, Entity & { position: Point }> }>("find", { near: p.position, radius: 400, type: "character-corpse", limit: 20 });
+  const { entities } = await p.op<{ entities: Record<string, Entity & { position: Point }> }>("find", { near: p.position, radius: 1200, type: "character-corpse", limit: 100 });
   const bags = Object.values(entities).sort((a, b) => far(a.position, p.position) - far(b.position, p.position));
+  for (const { position } of bags.filter((bag) => !deaths.some((d) => at(d) === at(bag.position)))) {
+    console.log(`  died at ${Math.round(position.x)},${Math.round(position.y)}`);
+    deaths.push(position);
+  }
   console.log(`  up again, ${bags.length} bags`);
   const late = (await f.researched()).has("chemical-science-pack");
   for (const bag of bags) {
@@ -484,8 +488,7 @@ while (Date.now() < until && !finished && p.tick < LAST_HOUR * HOUR) {
     faults = 0;
   } catch (error) {
     if (error instanceof Died) {
-      console.log(clock(p.tick), "died at", Math.round(p.position.x), Math.round(p.position.y));
-      deaths.push({ ...p.position });
+      say("died");
       if (sweeping.length > 0) {
         // The nest won: the factory gets an hour of care before the next try, instead of one lost kit after another.
         sweeping = [];

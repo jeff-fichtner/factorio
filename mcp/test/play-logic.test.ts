@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { neededFor, path, recipes, researchable, shareOut, technologies, waitsFor } from "../play/factory.ts";
-import { isHome } from "../play/site.ts";
+import { Ground } from "../play/ground.ts";
+import { bestFields, firstThatFits, oilFields } from "../play/scout.ts";
+import { addWells, isHome, type Site } from "../play/site.ts";
 import { research } from "../play/stages.ts";
 import { sited } from "./maps.ts";
 
-const { site } = sited("5512001"), { stages } = site;
+const { site, wide } = sited("5512001"), { stages } = site;
 
 test("a stage knows the technologies its machines and recipes wait for", () => {
   const needs = neededFor([{ name: "electric-mining-drill", x: 0, y: 0 }, { name: "assembling-machine-1", x: 5, y: 0, recipe: "piercing-rounds-magazine" }]);
@@ -46,6 +48,20 @@ test("every science pack a technology takes is made by a stage of the factory", 
 test("every part of a rocket is made by a stage of the factory", () => {
   const made = new Set(stages.flatMap((s) => (s.plan ?? []).map((e) => e.recipe)));
   assert.deepEqual(Object.keys(recipes["rocket-part"]!.in).filter((part) => !made.has(part)), []);
+});
+
+test("a field nothing leads to is passed over for the next one", () => {
+  const fields = bestFields(oilFields(wide), site.middle, [], 6);
+  assert.ok(fields.length > 1);
+  const { box: ring } = fields[0]!, { left, top, right, bottom } = wide.box;
+  // Water all round the best field.
+  const within = (x: number, y: number, by: number) => x >= ring.left - by && x < ring.right + by && y >= ring.top - by && y < ring.bottom + by;
+  const rows = Array.from({ length: bottom - top }, (_, j) => Array.from({ length: right - left }, (_, i) => within(left + i, top + j, 24) && !within(left + i, top + j, 4) ? "~" : wide.at(left + i, top + j)).join(""));
+  const cut = new Ground(left, top, rows);
+  const bare: Site = { ...site, wells: undefined, stages: site.stages.filter((s) => s.name !== "wells") };
+  const chosen = firstThatFits(fields, (field) => addWells(bare, cut, field));
+  assert.ok(chosen !== undefined && chosen !== fields[0]);
+  assert.equal(bare.stages.filter((s) => s.name === "wells").length, 1);
 });
 
 test("what stands at the wells is the factory's, what stands at an outpost or was left at a far nest is not", () => {

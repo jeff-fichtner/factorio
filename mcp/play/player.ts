@@ -511,7 +511,9 @@ export class Player {
     const lying = Object.values(entities).filter((e) => /wreck|rock/.test(e.name) || (e.type === "tree" && Math.abs(e.position.x - plan.x) < w / 2 + 1 && Math.abs(e.position.y - plan.y) < h / 2 + 1));
     let gone = false;
     for (const e of lying) {
-      gone ||= (await this.mine(e.$handle)).status === "done";
+      if ((await this.mine(e.$handle)).status === "done") {
+        gone = true;
+      }
     }
     return gone;
   }

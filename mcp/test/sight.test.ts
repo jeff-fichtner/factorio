@@ -12,7 +12,9 @@ const nests = async (near: { x: number; y: number }, radius: number) => Object.v
 const surface = (method: string, ...args: unknown[]) => call("call", { target: "game", path: ["surfaces", "nauvis"], method, args });
 
 const KNOWN = { x: 160.5, y: 160.5 }, SETTLED = { x: 160.5, y: 185.5 }, BEYOND = { x: 500.5, y: 0.5 };
-let settled: number;
+/** Coal on ground that is generated and not on the map. */
+const COAL = { x: 420, y: 0 };
+let settled: number, group: number;
 
 before(async () => {
   ({ client } = await connectOwnGame("sight"));
@@ -21,8 +23,13 @@ before(async () => {
   await lua("local s = game.surfaces.nauvis s.request_to_generate_chunks({ 0, 0 }, 17) s.force_generate_chunk_requests()");
   await nest(KNOWN.x, KNOWN.y);
   await nest(BEYOND.x, BEYOND.y);
+  await lua(`for x = -6, 6 do for y = -6, 6 do game.surfaces.nauvis.create_entity{ name = "coal", amount = 1000, position = { ${COAL.x} + x + 0.5, ${COAL.y} + y + 0.5 } } end end storage.own.insert{ name = "iron-plate", count = 10 }`);
+  group = (await lua(`return game.surfaces.nauvis.create_unit_group{ position = { ${BEYOND.x}, ${BEYOND.y} }, force = "enemy" }`)).$handle;
   // Seen from near by, and left again. Then it goes, and another settles beside it with nobody there to see.
   await lua("storage.own.teleport({ 120, 120 })");
+  await call("wait", { seconds: 3, speed: 10, stop_when_attacked: false });
+  // From here the nest reaches over the edge of what is seen.
+  await lua("storage.own.teleport({ 40, 150 })");
   await call("wait", { seconds: 3, speed: 10, stop_when_attacked: false });
   await lua("storage.own.teleport({ 0, 0 })");
   await call("wait", { seconds: 3, speed: 10, stop_when_attacked: false });
@@ -65,19 +72,40 @@ it("answers get and call no further than the map", async () => {
   const ore = await surface("count_entities_filtered", { type: "resource" });
   assert.ok(ore > 0);
   assert.equal(await surface("count_entities_filtered", { type: "resource", area: [[300, -500], [540, 500]] }), 0);
-  for (const [method, args] of [["get_resource_counts", []], ["get_chunks", []], ["is_chunk_generated", [[15, 0]]], ["get_tile", [500, 0]], ["can_place_entity", [{ name: "iron-chest", position: [160, 185] }]], ["find_non_colliding_position", ["iron-chest", [500, 0], 10, 1]]] as const) {
+  for (const [method, args] of [["get_resource_counts", []], ["get_chunks", []], ["is_chunk_generated", [[15, 0]]], ["get_tile", [500, 0]], ["get_connected_tiles", [[5, 5], ["grass-1"]]], ["can_place_entity", [{ name: "iron-chest", position: [160, 185] }]], ["find_non_colliding_position", ["iron-chest", [500, 0], 10, 1]]] as const) {
     await assert.rejects(surface(method, ...args), /refused: the run by the map is played fairly/, method);
   }
   await assert.rejects(call("call", { target: "game", path: ["forces", "enemy"], method: "get_entity_count", args: ["biter-spawner"] }), /refused/);
   await assert.rejects(call("get", { target: { $handle: settled }, path: ["position"] }), /refused/);
   await assert.rejects(call("inspect", { entity: { $handle: settled } }), /refused/);
+  await assert.rejects(call("find", { near: { $handle: settled }, radius: 5 }), /refused/);
+  await assert.rejects(call("get", { target: { $handle: group }, path: ["position"] }), /refused/);
+  await assert.rejects(call("mine", { position: COAL }), /not on the map yet/);
   await assert.rejects(call("inspect", { position: BEYOND }), /not on the map yet/);
   assert.equal((await surface("get_tile", 5, 5)).valid, true);
 });
 
-it("fits no build on ground that is not on the map", async () => {
-  const fit = await call("fit_build", { build: "burner-coal-pair", near: { x: 420, y: 0 }, radius: 40 });
+it("answers every value a method gives", async () => {
+  const bag = await call("call", { target: "storage", path: ["own"], method: "get_main_inventory" });
+  const [stack, slot] = Object.values(await call("call", { target: { $handle: bag.$handle }, method: "find_item_stack", args: ["iron-plate"] })) as [{ name: string }, number];
+  assert.equal(stack.name, "iron-plate");
+  assert.equal(typeof slot, "number");
+});
+
+it("fits no build on ground that is not on the map, and does not tell what lies there", async () => {
+  const fit = await call("fit_build", { build: "burner-coal-pair", near: COAL, radius: 40 });
   assert.equal(fit.found, false);
+  assert.equal(fit.candidates, 0);
+  assert.equal(fit.nearest, undefined);
+});
+
+it("has a build stand in the way of the nest last seen, not of the one that settled since", async () => {
+  const blocked = async (anchor: { x: number; y: number }) => {
+    const { problems } = await call("fit_build", { build: "burner-coal-pair", anchor: { x: Math.floor(anchor.x), y: Math.floor(anchor.y) }, rotation: 0 });
+    return (Object.values(problems) as { problem: string }[]).some((e) => e.problem === "blocked");
+  };
+  assert.equal(await blocked(KNOWN), true);
+  assert.equal(await blocked(SETTLED), false);
 });
 
 it("sees what stands there once somebody looks", async () => {

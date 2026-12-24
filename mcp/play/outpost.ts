@@ -171,6 +171,13 @@ export async function trip(p: Player, f: Factory, site: Site): Promise<number> {
   const carried = await pack(p, f, o);
   const furnaces = [...o.rows.flat(), ...o.steel].filter((e) => e.name.endsWith("furnace")).length;
   await f.fetch({ coal: FUEL * furnaces, "firearm-magazine": 100 });
+  // A piece of coal smelts some 25 plates: what the plates lying out there lack to a load takes that much, and is dug where the stores have none.
+  const there = (item: string) => [...p.standing.values()].filter((e) => inside(o.box, e)).reduce((n, e) => n + (e.holds?.[item] ?? 0), 0);
+  const coal = Math.ceil((LOAD - there(`${o.ore}-plate`)) / 25) - there("coal") - (await p.have("coal"));
+  if (coal > 0) {
+    await p.go(site.coal, 14);
+    await p.gather("coal", coal);
+  }
   const line = new Set(o.line.map(at));
   await p.ensure(carried.filter((e) => line.has(at(e))));
   await walk(p, o.middle);

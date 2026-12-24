@@ -16,7 +16,7 @@ import { CELLS, stagesOf, type Stage } from "./stages.ts";
 export interface Site {
   /** Round everything at home but the wells. */
   home: Box;
-  /** Round the wells, once they are known, with the way there. */
+  /** Round the pumpjacks and the guns beside them, once they are known. The pipes and poles that lead there run outside it. */
   wells?: Box;
   middle: Point;
   iron: Point;
@@ -417,22 +417,22 @@ function openingUnits(ground: Ground, fields: { iron: Patch; copper: Patch; coal
 /** A pipeline of one piece carries no further than this many tiles, along or across: past it a pump begins the next. */
 const PIECE = 280;
 
-/** Adds the wells of a field to the plan, on ground that reaches from the factory to them. */
-export function addWells(site: Site, ground: Ground, field: Patch): void {
+/** Adds the wells of a field to the plan, on ground that reaches from the factory to them. Fails with NoWay, the site as it was, when none can be joined. */
+export function addWells(site: Site, land: Ground, field: Patch): void {
   if (site.crude === undefined) {
     throw new Error("there are no refineries to lead the oil to");
   }
-  const stands = planned(site.stages);
-  ground.take(stands, 0);
+  const ground = land.bare(), { outpost } = site;
+  ground.take([...planned(site.stages), ...(outpost === undefined ? [] : [...outpost.line, ...outpost.rows.flat(), ...outpost.steel, ...outpost.guard])], 0);
   const joined = new Set(site.stages.find((s) => s.name === "refineries")!.plan!.filter((e) => e.name === "pipe").map((e) => `${Math.floor(e.x)},${Math.floor(e.y)}`));
   const wells = planWells(ground, field, site.crude, joined);
-  site.wells = grow(boxOf(wells.filter((e) => e.name === "pumpjack")), 14);
   const at = site.stages.findIndex((s) => s.name === "refineries");
   const before = planned(site.stages.slice(0, at));
   const plan = [...wire(ground, before, wells), ...wells];
   // From the factory outwards, so that the character builds on ground it guards.
   const order = (e: Plan) => (e.name === "pumpjack" || e.name === "gun-turret" ? 1 : 0);
   plan.sort((a, b) => order(a) - order(b) || far(a, { x: site.crude![0], y: site.crude![1] }) - far(b, { x: site.crude![0], y: site.crude![1] }));
+  site.wells = grow(boxOf(wells.filter((e) => e.name === "pumpjack")), 14);
   site.stages.splice(at, 0, { name: "wells", plan });
 }
 
@@ -500,7 +500,7 @@ function planWells(ground: Ground, field: Patch, inlet: [number, number], joined
     }
   }
   if (line === undefined) {
-    throw new Error(`no pumpjack fits on the wells near ${at(field.middle)}`);
+    throw new NoWay(`no pumpjack fits on the wells near ${at(field.middle)}`);
   }
   const box = boxOf(out.filter((e) => e.name === "pumpjack")), mid = middle(box);
   for (const [x, y] of [[box.left - 4, box.top - 4], [box.right + 4, box.top - 4], [box.right + 4, box.bottom + 4], [box.left - 4, box.bottom + 4], [mid.x, box.top - 5], [mid.x, box.bottom + 5], [box.left - 5, mid.y], [box.right + 5, mid.y]] as const) {
@@ -553,19 +553,19 @@ function pumpStation(ground: Ground, aim: Point, to: Point): { plan: Plan[]; in:
       }
     }
   }
-  throw new Error(`no room for a pump near ${at(aim)}`);
+  throw new NoWay(`no room for a pump near ${at(aim)}`);
 }
 
 /** Plans an outpost on a field: as many smelters as asked, guns round them, and poles from the factory. */
-export function planOutpost(site: Site, ground: Ground, field: Patch, ore: "iron" | "copper", nests: Point[]): Outpost {
-  const stands = planned(site.stages);
+export function planOutpost(site: Site, land: Ground, field: Patch, ore: "iron" | "copper", nests: Point[]): Outpost {
+  const ground = land.bare(), stands = planned(site.stages);
   ground.take(stands, 0);
   const columns = smelterField(ground, ore === "iron" ? "i" : "c", field.box, 20, "steel-furnace");
   // Poles that take no wood: the makings are carried from the stores at home.
   const steady = (plan: Plan[]) => plan.map((e) => (e.name === "small-electric-pole" ? { ...e, name: "medium-electric-pole" } : e));
   const rows = columns.flatMap((c) => c.rows).map(steady);
   if (rows.length === 0) {
-    throw new Error(`no smelter fits on the field at ${at(field.middle)}`);
+    throw new NoWay(`no smelter fits on the field at ${at(field.middle)}`);
   }
   ground.take(rows.flat(), 1);
   const spot = ore === "iron" ? placeBlock(ground, 8, 5 * 3 + 2, middle(boxOf(rows.flat()))) : undefined;

@@ -65,7 +65,8 @@ claude mcp add --scope user factorio-ai -- node --env-file=C:/dev/games/factorio
 that is not a reading method, instant builds, data-stage changes, acting through another character, and editing
 its save. Reading is held to the map: `find`, `get`, `call`, `terrain`, `sources`, `fit_build`, `route` and `fight` answer for ground that is charted, and
 for the nests and worms of others as they were when the character, a building or a radar last saw them (`seen_tick`), not for what settled since under
-the fog (`mods/live-link/sight.lua`). The run lives in the save, so it holds after a restart. Its record has what was refused,
+the fog (`mods/live-link/sight.lua`). A handle to something the map no longer shows is refused, and so is a picture of ground nobody looks at. One thing knows more than
+the map: `walk_to` asks the game's pathfinder, which goes round water and cliffs that are not charted yet. The run lives in the save, so it holds after a restart. Its record has what was refused,
 the deaths, what was done beyond a player before it began, and whether mods, the files of Live Link or prototypes changed under it;
 its start, loads and end are lines in the library's records. Outside a run nothing is refused.
 
@@ -123,7 +124,7 @@ settings file like `.env`, with a port and a data folder of its own.
 - On each round `play.ts` fills turrets and fires, builds the first stage that is not standing whole, researches what the next stages
   need, clears nests that stand or settle too near, and launches the rocket once it is ready.
 - `tool.ts <tool> '<json>'` calls one tool of the server. `nests.ts` lists nests, `near.ts` enemies, `look.ts` buildings;
-  `goto.ts`, `place.ts`, `remove.ts` and `burners.ts` do one thing by hand.
+  `goto.ts`, `place.ts` and `remove.ts` do one thing by hand.
 
 ## Checks
 `npm run check` type-checks and runs the tests, each file with a game and a data folder of its own, four at a

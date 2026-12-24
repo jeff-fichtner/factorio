@@ -162,7 +162,9 @@ return function(link)
         others[#others + 1] = { entity = entity, far = distance(center, entity.position) }
       end
     end
-    for _, seen in ipairs(link.remembered(surface, { left = center.x - radius, right = center.x + radius, top = center.y - radius, bottom = center.y + radius }, request)) do
+    -- A ghost is always one's own.
+    local remembered = request.ghost_name == nil and link.remembered(surface, { left = center.x - radius, right = center.x + radius, top = center.y - radius, bottom = center.y + radius }, request) or {}
+    for _, seen in ipairs(remembered) do
       if distance(center, seen.position) <= radius then
         others[#others + 1] = { seen = seen, far = distance(center, seen.position) }
       end

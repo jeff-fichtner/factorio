@@ -3,25 +3,34 @@ import { join } from "node:path";
 import { GameError } from "../src/link.ts";
 import { clearNest } from "./clear.ts";
 import { comeHome, trip } from "./outpost.ts";
-import { Factory, near, waitsFor } from "./factory.ts";
+import { Factory, waitsFor } from "./factory.ts";
+import { apart, Ground } from "./ground.ts";
 import { burners } from "./opening.ts";
+import { bestField, nestsRound, oilFields, scout, wideGround } from "./scout.ts";
+import { addWells, isHome, planOutpost, planSite, type Site } from "./site.ts";
 import { Library } from "../src/library.ts";
 import { add, clock, Died, far, Full, Player, type Entity, type Items, type Point } from "./player.ts";
-import { rows } from "./layout.ts";
-import { research, stages, type Stage } from "./stages.ts";
+import { research, type Stage } from "./stages.ts";
 
 /**
  * Plays the game on from wherever it stands: node play/play.ts <real seconds> [<name of the last stage to build>]
+ * Where everything stands is worked out from the map when a game is first played, and kept beside its saves.
  * Every step checks that the character lives, fills turrets and fires first, then does the first stage that is not whole.
  */
 const [seconds, last] = process.argv.slice(2) as [string, string | undefined];
 /** With nothing new for this long, in ticks, the script stops and says what it waits for. */
 const PATIENCE = 20 * 3600;
+const HOUR = 216_000;
 /** Times the normal speed between waits: as fast as the requests that build and haul keep up with. */
 const SPEED = 60;
-const HOME = { x: 0, y: 20 };
-/** How far out nests are cleared: what they send comes from no further, and what they settle reaches the factory from there. */
-const WATCHED = 260;
+/** How far off the factory nests are cleared: what they send comes from no further, and what they settle reaches the factory from there. */
+const WATCHED = 170;
+/** How near to the wells or an outpost a nest is too near to work there. */
+const TOO_NEAR = 60;
+/** A nest this near to the factory stands at its guns. */
+const AT_THE_WALL = 50;
+/** Hours of the game: when the search for the next iron begins, and when digging there may begin. */
+const SEARCH = 3, DIG = 7;
 const SAFE = process.env.PLAY_SAFE ?? "";
 if (!existsSync(SAFE)) {
   throw new Error("PLAY_SAFE is not a folder: where a copy of every save goes, outside what is deleted with the worktree");
@@ -36,12 +45,16 @@ const SMALL_KIT: Items = { "gun-turret": 12, "firearm-magazine": 400 };
 
 const p = new Player();
 await p.begin(SPEED, 100_000);
-const f = new Factory(p);
-if (last !== undefined && !stages.some((s) => s.name === last)) {
-  throw new Error(`no stage named ${last}; there are: ${stages.map((s) => s.name).join(", ")}`);
-}
 /** The name this game keeps in its saves: two games on one map, or in one folder, are told apart by it. */
 const { game: GAME } = await p.op<{ game: string }>("situation", { new_game_name: Library.newId() });
+const SITE = join(p.data, `site-${GAME}.json`);
+interface Kept extends Site { /** How far out the character has walked round to look. */ scouted: number }
+const site: Kept = existsSync(SITE) ? JSON.parse(readFileSync(SITE, "utf8")) as Kept : await newSite();
+p.home = (e) => isHome(site, e);
+const f = new Factory(p, site);
+if (last !== undefined && !site.stages.some((s) => s.name === last)) {
+  throw new Error(`no stage named ${last}; there are: ${site.stages.map((s) => s.name).join(", ")}`);
+}
 const until = Date.now() + Number(seconds) * 1000;
 let changed = 0;
 let told = "";
@@ -54,6 +67,59 @@ let saidKit = -Infinity;
 
 /** When the next trip to the outpost may begin: one that brought nothing is not repeated at once. */
 let nextTrip = 0;
+
+/** The factory planned on the ground the character knows when the game begins. */
+async function newSite(): Promise<Kept> {
+  const { x, y } = p.position;
+  const START = 224;
+  const ground = await Ground.read(p, { left: Math.floor(x) - START, top: Math.floor(y) - START, right: Math.floor(x) + START, bottom: Math.floor(y) + START });
+  const planned = { ...planSite(ground, { spawn: p.position, nests: await nestsRound(p, p.position, 400) }), scouted: 0 };
+  console.log(clock(p.tick), "the site", JSON.stringify(planned.home), planned.posts.length, "posts", planned.lacks.length > 0 ? `| ${planned.lacks.join("; ")}` : "");
+  keepSite(planned);
+  return planned;
+}
+
+function keepSite(planned: Kept): void {
+  writeFileSync(SITE, JSON.stringify(planned));
+  copyFileSync(SITE, join(SAFE, `site-${GAME}.json`));
+}
+
+/** When the map is looked over again for oil and iron, in ticks. */
+let nextLook = 0;
+
+/** Finds the wells and the next iron as the map grows, and walks out to look where it does not show them. */
+async function explore(done: Set<string>): Promise<void> {
+  const seeksOil = site.wells === undefined && site.crude !== undefined, seeksIron = site.outpost === undefined && p.tick > SEARCH * HOUR;
+  if ((!seeksOil && !seeksIron) || p.tick < nextLook) {
+    return;
+  }
+  nextLook = p.tick + 15 * 3600;
+  const search = async () => {
+    const ground = await wideGround(p, site);
+    const known = await nestsRound(p, site.middle, 900);
+    const oil = seeksOil ? bestField(oilFields(ground), site.middle, known, 6) : undefined;
+    if (oil !== undefined) {
+      addWells(site, ground, oil);
+      say(`oil: ${oil.tiles} wells ${Math.round(far(oil.middle, site.middle))} tiles off, at ${Math.round(oil.middle.x)},${Math.round(oil.middle.y)}`);
+      refresh();
+    }
+    const iron = seeksIron ? bestField(ground.patches("i").filter((e) => e.tiles > 300 && apart(site.home, e.middle) > 40), site.middle, known, 600) : undefined;
+    if (iron !== undefined) {
+      site.outpost = planOutpost(site, ground, iron, "iron", known);
+      say(`the next iron: ${iron.tiles} tiles of it ${Math.round(far(iron.middle, site.middle))} tiles off, at ${Math.round(iron.middle.x)},${Math.round(iron.middle.y)}`);
+    }
+  };
+  await search();
+  // On foot before there are biters worth fearing; again, and further, when the oil is wanted and no radar has shown any.
+  const radius = site.scouted === 0 ? 330 : done.has("oil-gathering") && seeksOil && site.scouted < 600 ? site.scouted + 130 : undefined;
+  if (seeksOil && site.wells === undefined && radius !== undefined) {
+    site.scouted = radius;
+    keepSite(site);
+    await scout(p, site, radius);
+    await search();
+  }
+  keepSite(site);
+}
 
 const say = (what: string) => console.log(clock(p.tick), what);
 
@@ -69,7 +135,7 @@ async function recover(): Promise<void> {
   const late = (await f.researched()).has("chemical-science-pack");
   for (const bag of bags) {
     // Medium biters roam between the nests by then, and the walk costs more than a bag holds.
-    if (late && !(bag.position.x > -90 && bag.position.x < 140 && bag.position.y > -55 && bag.position.y < 120)) {
+    if (late && !p.home(bag.position)) {
       continue;
     }
     const foes = await p.op<{ entities: Record<string, unknown> }>("find", { near: bag.position, radius: 30, force: "enemy", limit: 20 });
@@ -103,17 +169,12 @@ async function arm(): Promise<void> {
   }
 }
 
-/** Nests in the watched ground, one point for each group. */
-async function nests(): Promise<Point[]> {
-  const { entities } = await p.op<{ entities: Record<string, { position: Point }> }>("find", { near: HOME, radius: WATCHED, force: "enemy", type: ["unit-spawner", "turret"], limit: 500 });
-  const groups: Point[] = [];
-  for (const e of Object.values(entities)) {
-    if (!groups.some((g) => far(g, e.position) < 35)) {
-      groups.push(e.position);
-    }
-  }
-  return groups.sort((a, b) => far(a, HOME) - far(b, HOME));
+/** Nests to be cleared: those too near to the factory, and those where the character works further off, the nearest first. */
+async function nests(within = WATCHED): Promise<Point[]> {
+  const all = await nestsRound(p, site.middle, 900);
+  return all.filter((n) => apart(site.home, n) < within || (within === WATCHED && inFields(n)));
 }
+const inFields = (n: Point) => (site.wells !== undefined && apart(site.wells, n) < TOO_NEAR) || (site.outpost !== undefined && p.tick > DIG * HOUR && apart(site.outpost.box, n) < TOO_NEAR);
 
 async function makings(items: Items): Promise<Items> {
   const held = await p.inventory();
@@ -158,28 +219,28 @@ async function sweep(where: Point[], kit: Items): Promise<Items> {
     }
     const gone = await clearNest(p, nest.x, nest.y, 35);
     say(`nest at ${Math.round(nest.x)},${Math.round(nest.y)} ${gone ? "cleared" : "not cleared"}`);
-    if (gone) {
-      cleared.add(`${nest.x},${nest.y}`);
-      writeFileSync(CLEARED, JSON.stringify([...cleared]));
-    }
     changed = p.tick;
   }
   f.keep = {};
   return {};
 }
 
-p.rows = rows;
-const isDone = (s: Stage) => s.plan !== undefined ? p.missing(s.plan).length === 0 : s.nests!.every((n) => cleared.has(`${n.x},${n.y}`));
+p.rows = new Map(site.rows);
+/** The nests known round the factory as of this step. */
+let known: Point[] = [];
+/** Nests that settle once the factory has grown past a stage are for the sweeps. */
+const isDone = (s: Stage): boolean => s.plan !== undefined ? p.missing(s.plan).length === 0
+  : known.every((n) => apart(site.home, n) >= s.reach!) || site.stages.slice(site.stages.indexOf(s) + 1, site.stages.indexOf(s) + 6).some((later) => later.plan !== undefined && isDone(later));
 /** What the stage in hand lacks and machines make, so that they make it. */
 let ordered: Items = {};
-const needs = waitsFor(stages);
+let needs = waitsFor(site.stages);
+/** After stages were added. */
+function refresh(): void {
+  needs = waitsFor(site.stages);
+}
 const isOpen = (s: Stage, done: Set<string>) => [...needs.get(s)!].every((t) => done.has(t));
 /** Technologies worth their plates whatever is being saved up for: most of what is built waits for them. */
 const URGENT = new Set(["gun-turret", "military", "electric-mining-drill", "automation", "logistic-science-pack"]);
-/** Nests of the stages found gone, kept beside the game's saves so that the next script knows. */
-const CLEARED = join(p.data, `cleared-${GAME}.json`);
-const cleared = new Set<string>(existsSync(CLEARED) ? JSON.parse(readFileSync(CLEARED, "utf8")) as string[] : []);
-
 /** Saves the game every half hour of its time, with a copy in the folder PLAY_SAFE names. */
 async function keep(): Promise<void> {
   if (p.tick < nextSave) {
@@ -224,18 +285,24 @@ async function launch(): Promise<boolean> {
 let rocketParts = 0;
 
 /** How many turrets of the factory have next to nothing to fire. */
-const emptyTurrets = () => [...p.standing.values()].filter((e) => e.name === "gun-turret" && near(e) && Object.values(e.holds ?? {}).reduce((sum, n) => sum + n, 0) < 3).length;
+const emptyTurrets = () => [...p.standing.values()].filter((e) => e.name === "gun-turret" && p.home(e) && Object.values(e.holds ?? {}).reduce((sum, n) => sum + n, 0) < 3).length;
 
 async function step(): Promise<boolean> {
   // A wait or a fight that was cut short leaves the game at another speed.
   await p.speed(SPEED);
-  await comeHome(p);
+  await comeHome(p, site);
   const done = await f.researched();
+  // Once machines work on while the character is away.
+  if ([...p.standing.values()].some((e) => e.name.startsWith("assembling-machine"))) {
+    await explore(done);
+  }
   const at = research.findIndex((g) => g.wanted.some((t) => !done.has(t)));
   const group = research.at(at)!;
   f.wanted = group.wanted;
   f.ahead = at === -1 ? [] : research[at + 1]?.wanted ?? [];
-  f.extra = add({ ...ordered }, group.extra ?? {});
+  // Rounds lie ready for the guns and for a nest that settles at the wall.
+  const armed = [...p.standing.values()].some((e) => e.recipe === "firearm-magazine");
+  f.extra = add(add({ ...ordered }, group.extra ?? {}), armed ? { "firearm-magazine": done.has("chemical-science-pack") ? 500 : 250, ...(done.has("military-2") ? { "piercing-rounds-magazine": 300 } : {}) } : {});
   // A round through the whole factory takes a quarter of an hour, so each visit brings more than that.
   f.horizon = done.has("chemical-science-pack") ? 2400 : 1200;
   const began = (await p.check()).tick;
@@ -249,9 +316,8 @@ async function step(): Promise<boolean> {
   const { short } = await f.tour();
   toured = Math.round(((await p.check()).tick - began) / 60);
   await f.look();
-  // Once plates come from the outpost, what stood on the spent iron at home is not put up again.
-  const wanted = done.has("production-science-pack") ? stages.filter((s) => !/iron/.test(s.name)) : stages;
-  const upTo = last === undefined ? wanted : wanted.filter((s) => stages.indexOf(s) <= stages.findIndex((s) => s.name === last));
+  known = await nests();
+  const upTo = last === undefined ? site.stages : site.stages.slice(0, site.stages.findIndex((s) => s.name === last) + 1);
   // With hardly a plate left of iron or of copper, what makes it comes before all that takes it, but for the power it runs on.
   const starved = (f.stock(await p.inventory())["iron-plate"] ?? 0) < 400;
   const open = upTo.filter((s) => isOpen(s, done) && !isDone(s));
@@ -264,13 +330,16 @@ async function step(): Promise<boolean> {
   if (last !== undefined && upTo.length > 0 && upTo.every(isDone)) {
     return true;
   }
-  // The home patch is dug out by the time purple science is known: plates come from the outpost, which hangs on medium poles.
-  if (done.has("production-science-pack") && done.has("electric-energy-distribution-1") && p.tick >= nextTrip && (f.stock(await p.inventory())["iron-plate"] ?? 0) < 1000) {
+  // Plates come from the next field before the iron at home is dug out: its drills hang on medium poles.
+  const atOutpost = site.outpost !== undefined && known.some((n) => apart(site.outpost!.box, n) < TOO_NEAR);
+  if (site.outpost !== undefined && !atOutpost && p.tick > DIG * HOUR && done.has("electric-energy-distribution-1") && done.has("advanced-material-processing") && p.tick >= nextTrip && (f.stock(await p.inventory())["iron-plate"] ?? 0) < 3000) {
     say("to the outpost for iron");
     f.keep = {};
-    const brought = await trip(p, f);
+    // Put off before it begins, so that a trip that ends in a death is not begun again at once.
+    nextTrip = p.tick + 30 * 3600;
+    const brought = await trip(p, f, site);
     changed = p.tick;
-    nextTrip = brought >= 1000 ? 0 : p.tick + 30 * 3600;
+    nextTrip = p.tick + (brought >= 1000 ? 10 : 30) * 3600;
     say(`back with ${brought} plates`);
     return false;
   }
@@ -281,8 +350,8 @@ async function step(): Promise<boolean> {
     // A turret without rounds comes before anything else is built.
     lacking = await rounds(Math.min(100, 10 * empty));
   }
-  if (Object.keys(lacking).length === 0 && p.tick - lastSweep > (done.has("physical-projectile-damage-4") ? 45 : 15) * 3600 && done.has("gun-turret") && stages.filter((s) => s.nests !== undefined).every((s) => isDone(s))) {
-    sweeping = await nests();
+  if (Object.keys(lacking).length === 0 && p.tick - lastSweep > (done.has("physical-projectile-damage-4") ? 45 : 15) * 3600 && done.has("gun-turret") && site.stages.filter((s) => s.reach !== undefined).every((s) => isDone(s))) {
+    sweeping = known;
     lastSweep = p.tick;
   }
   // Without plates for rounds, what makes plates is the only way to them.
@@ -294,7 +363,7 @@ async function step(): Promise<boolean> {
   const plenty = !done.has("chemical-science-pack") || (f.stock(await p.inventory())["iron-plate"] ?? 0) > 6000;
   if (!forRounds && !plenty && !broken && p.tick - lastRaid > 20 * 3600) {
     // A nest at the wall sends more than the wall can take, so it is worth a small kit even then.
-    const close = (await nests()).filter((n) => n.x > -110 && n.x < 165 && n.y > -80 && n.y < 145);
+    const close = known.filter((n) => apart(site.home, n) < AT_THE_WALL);
     if (close.length > 0) {
       const kit = await sweep(close, SMALL_KIT);
       if (Object.keys(kit).length === 0) {
@@ -322,8 +391,10 @@ async function step(): Promise<boolean> {
   }
   if (forRounds) {
     // Waits for the rounds.
-  } else if (stage?.nests !== undefined) {
-    lacking = await sweep(stage.nests.filter((n) => !cleared.has(`${n.x},${n.y}`)), stage.kit!);
+  } else if (stage?.reach !== undefined) {
+    lacking = await sweep(known.filter((n) => apart(site.home, n) < stage.reach!), stage.kit!);
+  } else if (stage?.name === "wells" && known.some((n) => apart(site.wells!, n) < TOO_NEAR)) {
+    lacking = await sweep(known.filter((n) => apart(site.wells!, n) < TOO_NEAR), KIT);
   } else if (stage?.plan !== undefined) {
     f.keep = {};
     const todo = p.missing(stage.plan);
@@ -375,8 +446,8 @@ let faults = 0;
 let finished = false;
 while (Date.now() < until && !finished) {
   try {
-    if (![...p.standing.values()].some((e) => near(e) && (e.name === "boiler" || e.name === "lab"))) {
-      await burners(p);
+    if (![...p.standing.values()].some((e) => p.home(e) && (e.name === "boiler" || e.name === "lab"))) {
+      await burners(p, site.opening);
       await f.look();
     }
     finished = await step();

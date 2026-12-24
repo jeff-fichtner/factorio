@@ -50,6 +50,9 @@ export class Player {
   /** Each row of drills by its name. */
   rows = new Map<string, Row>();
 
+  /** Whether something stands where the factory is, wells included, and not at an outpost or left at a far nest. */
+  home: (e: Point) => boolean = () => { throw new Error("no site is planned yet: nothing is home"); };
+
   /** The data folder of the game played. */
   readonly data: string;
   position: Point = { x: 0, y: 0 };
@@ -458,12 +461,22 @@ export class Player {
   async clearGround(plan: Plan): Promise<boolean> {
     const [w, h] = size(plan);
     const { entities } = await this.op<{ entities: Record<string, { $handle: number; name: string; type: string; position: Point }> }>("find", { near: { x: plan.x, y: plan.y }, radius: Math.max(w, h) / 2 + 2, force: "neutral", limit: 30 });
-    const lying = Object.values(entities).filter((e) => /wreck|rock|tree/.test(e.name));
+    // A tree is as thin as its trunk, a rock and a wreck are not.
+    const lying = Object.values(entities).filter((e) => /wreck|rock/.test(e.name) || (e.type === "tree" && Math.abs(e.position.x - plan.x) < w / 2 + 1 && Math.abs(e.position.y - plan.y) < h / 2 + 1));
+    let gone = false;
     for (const e of lying) {
-      const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: e.$handle } });
-      await this.task(task);
+      const mine = async () => (await this.task((await this.op<{ task: number }>("mine", { entity: { $handle: e.$handle } })).task));
+      let end = await mine();
+      if (/out of reach/.test(JSON.stringify(end.detail))) {
+        // Trees and rocks are worked from close by.
+        const { task } = await this.op<{ task: number }>("walk_to", { position: e.position, radius: 2 });
+        await this.task(task, 30);
+        this.position = (await this.op<{ position: Point }>("actor")).position;
+        end = await mine();
+      }
+      gone ||= end.status === "done";
     }
-    return lying.length > 0;
+    return gone;
   }
 
   /** Walks a few tiles off a place, whichever side is open. */

@@ -2,7 +2,7 @@ import type { Plan } from "./player.ts";
 
 const N = 0, E = 4, S = 8, W = 12;
 /** Tiles from one end of an underground pipe to the other, at most. */
-const HOP = 10;
+export const HOP = 10;
 
 const pipe = (x: number, y: number): Plan => ({ name: "pipe", x, y });
 
@@ -64,7 +64,7 @@ export function mustNotOverlap(plan: Plan[]): void {
 
 const SIZE: Record<string, [number, number]> = {
   "gun-turret": [2, 2], "stone-furnace": [2, 2], "steel-furnace": [2, 2], "burner-mining-drill": [2, 2], "electric-mining-drill": [3, 3], "assembling-machine-1": [3, 3],
-  "assembling-machine-2": [3, 3], "chemical-plant": [3, 3], "oil-refinery": [5, 5], lab: [3, 3], boiler: [3, 2], "steam-engine": [3, 5], pumpjack: [3, 3], "storage-tank": [3, 3], "rocket-silo": [9, 9],
+  "assembling-machine-2": [3, 3], "chemical-plant": [3, 3], "oil-refinery": [5, 5], lab: [3, 3], boiler: [3, 2], "steam-engine": [3, 5], pumpjack: [3, 3], pump: [1, 2], radar: [3, 3], "storage-tank": [3, 3], "rocket-silo": [9, 9],
 };
 
 /** Width and height of a thing as it stands. */

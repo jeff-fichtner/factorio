@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { near, neededFor, path, recipes, researchable, technologies, waitsFor } from "../play/factory.ts";
-import { outpost } from "../play/outpost.ts";
-import { research, stages } from "../play/stages.ts";
+import { neededFor, path, recipes, researchable, technologies, waitsFor } from "../play/factory.ts";
+import { isHome } from "../play/site.ts";
+import { research } from "../play/stages.ts";
+import { sited } from "./maps.ts";
+
+const { site } = sited("5512001"), { stages } = site;
 
 test("a stage knows the technologies its machines and recipes wait for", () => {
   const needs = neededFor([{ name: "electric-mining-drill", x: 0, y: 0 }, { name: "assembling-machine-1", x: 5, y: 0, recipe: "piercing-rounds-magazine" }]);
@@ -16,9 +19,10 @@ test("power and the first labs wait for no technology: without them none is ever
   }
 });
 
-test("the outpost's poles are researched before the science that sends trips there", () => {
+test("an outpost's poles and furnaces are researched before purple science", () => {
   const order = path(research.flatMap((g) => g.wanted), new Set());
-  assert.ok(neededFor(outpost).has("electric-energy-distribution-1"));
+  assert.ok(neededFor(site.outpost!.line).has("electric-energy-distribution-1"));
+  assert.ok(order.indexOf("advanced-material-processing") < order.indexOf("production-science-pack"));
   assert.ok(order.indexOf("electric-energy-distribution-1") < order.indexOf("production-science-pack"));
 });
 
@@ -44,7 +48,10 @@ test("every part of a rocket is made by a stage of the factory", () => {
   assert.deepEqual(Object.keys(recipes["rocket-part"]!.in).filter((part) => !made.has(part)), []);
 });
 
-test("a turret left at a far nest is not one of the factory's", () => {
-  assert.equal(near({ x: 273, y: -39 }), false);
-  assert.equal(near({ x: 116, y: 80 }), true);
+test("what stands at the wells is the factory's, what stands at an outpost or was left at a far nest is not", () => {
+  const { home, wells, outpost } = site;
+  assert.equal(isHome(site, site.middle), true);
+  assert.equal(isHome(site, { x: (wells!.left + wells!.right) / 2, y: (wells!.top + wells!.bottom) / 2 }), true);
+  assert.equal(isHome(site, outpost!.middle), false);
+  assert.equal(isHome(site, { x: home.left - 60, y: home.top }), false);
 });

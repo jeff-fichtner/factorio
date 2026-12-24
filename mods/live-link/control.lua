@@ -406,7 +406,8 @@ STEP.mine = function(task, player)
     end
   end
   -- A chest whose contents do not fit is worked to the end and stays: the work begins again with nothing gained.
-  if entity.type ~= "resource" then
+  -- Trees and rocks hold nothing, and where two overlap the work begins again when the other one falls.
+  if entity.type ~= "resource" and entity.type ~= "tree" and entity.type ~= "simple-entity" then
     local progress = player.character_mining_progress
     if task.progress ~= nil and progress < task.progress - 0.5 then
       finish_mining(task, player, "failed", { reason = "no room in the inventory for what " .. entity.name .. " holds" })

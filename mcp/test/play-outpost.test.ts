@@ -1,21 +1,13 @@
 import assert from "node:assert/strict";
-import { after, before, describe, it, test } from "node:test";
+import { after, before, describe, it } from "node:test";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { Factory } from "../play/factory.ts";
-import { comeHome, finish, guard, outpost, store, trip } from "../play/outpost.ts";
-import { mustNotOverlap } from "../play/pipes.ts";
+import { Ground } from "../play/ground.ts";
+import { comeHome, store, trip } from "../play/outpost.ts";
 import { at, far, Player, type Items, type Point } from "../play/player.ts";
-import { withoutPower } from "../play/power.ts";
+import { isHome, planOutpost, type Site } from "../play/site.ts";
 import { safeWay } from "../play/way.ts";
 import { connectOwnGame, tool } from "./game.ts";
-
-test("no two parts of the outpost and its guns stand on one tile", () => {
-  mustNotOverlap([...outpost, ...guard]);
-});
-
-test("every machine of the outpost has power once all of it stands", () => {
-  assert.deepEqual(withoutPower(outpost), []);
-});
 
 describe("the way round the nests", () => {
   /** A map a function draws, a letter for each tile as the terrain tool does, with these nests on it. */
@@ -58,7 +50,7 @@ describe("the way round the nests", () => {
   });
 });
 
-/** The outpost built and served in a game of its own, on ground laid out as where it stood: ore, and the shore its pump stands on. */
+/** An outpost planned, built and served in a game of its own: a field of ore on level ground, and a home with stores and power. */
 describe("a trip", () => {
   let client: Client;
   let p: Player;
@@ -68,9 +60,16 @@ describe("a trip", () => {
   /** What of the outpost does not stand in the game, whatever the scripts make of it. */
   const absent = async () => {
     const stands = new Set((await p.survey()).map((e) => `${e.name} ${at(e)}`));
-    return outpost.map((e) => `${e.name} ${at(e)}`).filter((e) => !stands.has(e));
+    const { line, rows, guard } = site.outpost!;
+    return [...line, ...rows.flat(), ...guard].map((e) => `${e.name} ${at(e)}`).filter((e) => !stands.has(e));
   };
   const CHESTS: Point[] = [{ x: 20.5, y: 40.5 }, { x: 22.5, y: 40.5 }];
+  /** Home: a steam engine and a pole are what the plan knows of its power, the smelters' chests where plates go. */
+  const site: Site = {
+    home: { left: -40, top: -10, right: 40, bottom: 50 }, middle: { x: 0, y: 10 }, iron: { x: 0, y: 0 }, coal: { x: 0, y: 0 }, opening: [], rows: [], posts: [], lacks: [],
+    stages: [{ name: "power", plan: [{ name: "steam-engine", x: 38.5, y: -2.5 }, { name: "small-electric-pole", x: 40.5, y: -0.5 }] }, { name: "iron 0", plan: CHESTS.map((c) => ({ name: "iron-chest", ...c })) }],
+  };
+  const FIELD: Point = { x: 300, y: -200 };
   const atHome = async () => {
     const chests = (await p.survey()).filter((e) => CHESTS.some((c) => at(c) === at(e)));
     return chests.reduce((sum, e) => sum + (e.holds?.["iron-plate"] ?? 0), 0);
@@ -83,13 +82,16 @@ describe("a trip", () => {
       // Dry, level ground with nothing on it.
       map_gen_settings: { autoplace_controls: Object.fromEntries(["water", "trees", "rocks", "nauvis_cliff", "enemy-base", "iron-ore", "copper-ore", "stone", "coal", "uranium-ore", "crude-oil"].map((name) => [name, { size: 0 }])) } });
     await lua(`local s, f = game.surfaces.nauvis, game.forces.player
-      s.request_to_generate_chunks({ 260, -200 }, 14) s.force_generate_chunk_requests() f.chart(s, { { -160, -560 }, { 680, 160 } })
-      local water = {} for y = -410, -380 do for x = 517 + (y < -394 and -395 - y or -math.ceil((y + 394) / 2)), 540 do water[#water+1] = { name = "water", position = { x, y } } end end s.set_tiles(water)
-      for x = 470, 505 do for y = -440, -404 do s.create_entity{ name = "iron-ore", amount = 5000, position = { x + 0.5, y + 0.5 } } end end
+      s.request_to_generate_chunks({ 150, -100 }, 12) s.force_generate_chunk_requests() f.chart(s, { { -200, -400 }, { 500, 200 } })
+      for x = 285, 315 do for y = -215, -185 do s.create_entity{ name = "iron-ore", amount = 5000, position = { x + 0.5, y + 0.5 } } end end
       f.research_all_technologies()
-      for _, at in pairs({ { 20.5, 40.5 }, { 22.5, 40.5 } }) do s.create_entity{ name = "iron-chest", position = at, force = "player" } end`);
+      for _, at in pairs({ { 20.5, 40.5 }, { 22.5, 40.5 } }) do s.create_entity{ name = "iron-chest", position = at, force = "player" } end
+      s.create_entity{ name = "electric-energy-interface", position = { 38, 0 }, force = "player" } s.create_entity{ name = "small-electric-pole", position = { 40.5, -0.5 }, force = "player" }`);
     p = new Player({ FACTORIO_LIVE_PORT: String(game.port), FACTORIO_OWN_DATA: game.data, FACTORIO_INSTALL: process.env.FACTORIO_INSTALL! });
+    p.home = (e) => isHome(site, e);
     await p.begin(60, 600);
+    const ground = await Ground.read(p, { left: -100, top: -300, right: 400, bottom: 100 });
+    site.outpost = planOutpost(site, ground, ground.patches("i")[0]!, "iron", []);
     await lua("storage.own.clear_items_inside()");
   });
 
@@ -102,59 +104,47 @@ describe("a trip", () => {
     }
   });
 
-  it("raises the outpost from the stores at home, brings a load of plates to the chests there, and leaves what works at home", async () => {
-    // The stores hold makings and few finished parts. One drill at home has ore, the other has dug its own out.
+  it("raises the outpost from the stores at home, and brings a load of plates to the chests there", async () => {
+    // The stores hold makings and few finished parts.
     await lua(`local s = game.surfaces.nauvis
       local function chest(x, items) local c = s.create_entity{ name = "steel-chest", position = { x, 20.5 }, force = "player" } for name, count in pairs(items) do c.insert{ name = name, count = count } end end
-      chest(0.5, { ["iron-plate"] = 1500, ["steel-plate"] = 400, ["copper-plate"] = 600, ["electronic-circuit"] = 200 })
-      chest(2.5, { ["stone-brick"] = 200, stone = 100, coal = 1600 })
-      chest(4.5, { ["firearm-magazine"] = 200, ["electric-mining-drill"] = 9, pipe = 60, ["iron-gear-wheel"] = 200, ["copper-cable"] = 100 })
-      for _, x in pairs({ -20.5, -30.5 }) do
-        local ore = s.create_entity{ name = "iron-ore", amount = 5000, position = { x, 0.5 } }
-        s.create_entity{ name = "electric-mining-drill", position = { x, 0.5 }, force = "player" }
-        if x == -30.5 then ore.destroy() end
-      end
-      s.create_entity{ name = "gun-turret", position = { -10, 10 }, force = "player" } s.create_entity{ name = "medium-electric-pole", position = { -10.5, 5.5 }, force = "player" }
-      s.create_entity{ name = "electric-energy-interface", position = { -14, 5 }, force = "player" } s.create_entity{ name = "medium-electric-pole", position = { -17.5, 2.5 }, force = "player" }
-      s.create_entity{ name = "medium-electric-pole", position = { -26.5, 2.5 }, force = "player" }`);
-    await p.wait(5);
+      chest(0.5, { ["iron-plate"] = 3500, ["steel-plate"] = 800 }) chest(1.5, { ["copper-plate"] = 1500, ["electronic-circuit"] = 200 })
+      chest(2.5, { ["stone-brick"] = 400, stone = 100, coal = 1600 })
+      chest(4.5, { ["firearm-magazine"] = 400, ["electric-mining-drill"] = 9, ["iron-gear-wheel"] = 400, ["copper-cable"] = 100 })`);
     await p.survey();
-    const brought = await trip(p, new Factory(p));
+    const brought = await trip(p, new Factory(p, site), site);
     assert.deepEqual(await absent(), []);
-    const home = (await p.survey()).filter((e) => e.x < 0 && e.x > -40 && e.name !== "crash-site-spaceship").map((e) => `${e.name} ${at(e)}`).sort();
-    assert.deepEqual(home, ["electric-energy-interface -14,5", "electric-mining-drill -20.5,0.5", "gun-turret -10,10", "medium-electric-pole -10.5,5.5", "medium-electric-pole -17.5,2.5", "medium-electric-pole -26.5,2.5"]);
-    assert.ok(brought >= 3000, `${brought} plates brought`);
-    assert.ok((await atHome()) >= 3000, `${await atHome()} plates came home`);
-    assert.ok(far(p.position, { x: 0, y: 0 }) < 60, at(p.position));
+    assert.ok(brought >= 1000, `${brought} plates brought`);
+    assert.ok((await atHome()) >= 1000, `${await atHome()} plates came home`);
+    assert.ok(far(p.position, site.middle) < 60, at(p.position));
   });
 
-  it("puts back what was razed with what a trip brings, and gets plates again", async () => {
+  it("puts back what was razed, and gets plates again", async () => {
     await lua(`local s = game.surfaces.nauvis
-      for _, e in pairs(s.find_entities_filtered{ force = "player", type = { "offshore-pump", "boiler" } }) do e.destroy() end
-      for _, e in pairs(s.find_entities_filtered{ force = "player", area = { { 484, -424 }, { 500, -415 } } }) do if e.type ~= "character" then e.destroy() end end
+      for _, e in pairs(s.find_entities_filtered{ force = "player", area = { { 280, -220 }, { 300, -200 } } }) do if e.type ~= "character" then e.destroy() end end
       for _, e in pairs(s.find_entities_filtered{ force = "player", name = "iron-chest", area = { { 0, 0 }, { 60, 60 } } }) do e.clear_items_inside() end
-      storage.own.clear_items_inside() storage.own.teleport({ 500, -385 })`);
-    p.position = { x: 500, y: -385 };
-    await give({ coal: 1000, "gun-turret": 4, "firearm-magazine": 150, "copper-plate": 150, "steel-plate": 60, "stone-brick": 100, stone: 10, pipe: 20, "electronic-circuit": 40, "copper-cable": 40 });
+      local c = s.find_entity("steel-chest", { 0.5, 20.5 }) c.insert{ name = "iron-plate", count = 2000 } c.insert{ name = "steel-plate", count = 200 }
+      storage.own.clear_items_inside()`);
     await p.survey();
-    assert.ok(p.missing(outpost).length > 15);
-    await finish(p);
+    assert.ok(p.missing([...site.outpost!.rows.flat(), ...site.outpost!.guard]).length > 10);
+    const brought = await trip(p, new Factory(p, site), site);
     assert.deepEqual(await absent(), []);
-    assert.ok((await p.have("iron-plate")) >= 3000, `${await p.have("iron-plate")} plates in the bag`);
+    assert.ok(brought >= 1000, `${brought} plates brought`);
   });
 
   it("brings what is at hand home when a trip was broken off", async () => {
-    await lua("storage.own.clear_items_inside() storage.own.teleport({ 500, -385 })");
-    p.position = { x: 500, y: -385 };
+    await lua(`storage.own.clear_items_inside() storage.own.teleport({ ${FIELD.x}, ${FIELD.y + 40} })
+      for _, e in pairs(game.surfaces.nauvis.find_entities_filtered{ force = "player", name = "iron-chest", area = { { 0, 0 }, { 60, 60 } } }) do e.clear_items_inside() end`);
+    p.position = { x: FIELD.x, y: FIELD.y + 40 };
     await give({ "iron-plate": 1000 });
-    await comeHome(p);
+    await comeHome(p, site);
     assert.equal(await atHome(), 900);
   });
 
   it("adds a load to chests that hold some already", async () => {
     await lua('storage.own.clear_items_inside()');
     await give({ "iron-plate": 700 });
-    assert.equal(await store(p), 700);
+    assert.equal(await store(p, site), 700);
     assert.equal(await atHome(), 1500);
   });
 

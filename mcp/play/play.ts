@@ -18,6 +18,8 @@ import { research, type Stage } from "./stages.ts";
  * Every step checks that the character lives, fills turrets and fires first, then does the first stage that is not whole.
  */
 const [seconds, last] = process.argv.slice(2) as [string, string | undefined];
+/** The game ends at this hour, rocket or not. */
+const LAST_HOUR = 48;
 /** With nothing new for this long, in ticks, the script stops and says what it waits for. */
 const PATIENCE = 20 * 3600;
 const HOUR = 216_000;
@@ -471,7 +473,7 @@ async function scienceByHand(short: Items, count: number): Promise<void> {
 
 let faults = 0;
 let finished = false;
-while (Date.now() < until && !finished) {
+while (Date.now() < until && !finished && p.tick < LAST_HOUR * HOUR) {
   try {
     if (![...p.standing.values()].some((e) => p.home(e) && (e.name === "boiler" || e.name === "lab"))) {
       await burners(p, site.opening);

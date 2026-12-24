@@ -74,7 +74,7 @@ return function(link)
       local key = x .. "," .. y
       if free[key] == nil then
         local at = { x = x + 0.5, y = y + 0.5 }
-        local ok = surface.can_place_entity{ name = proto.name, position = at, force = force, build_check_type = defines.build_check_type.manual }
+        local ok = not link.off_map(surface, at) and surface.can_place_entity{ name = proto.name, position = at, force = force, build_check_type = defines.build_check_type.manual }
           and not taken(surface, force, at)
         -- A pipe joins whatever fluid it touches: keep it off its neighbours, but for the two ends.
         if ok and is_pipe and not (x == from.x and y == from.y) and not (x == to.x and y == to.y) then
@@ -216,7 +216,7 @@ return function(link)
         for dy = -r, r do
           local p = { x = math.floor(at.x) + dx + size, y = math.floor(at.y) + dy + size }
           local d = distance(p, of)
-          if d < far and distance(p, at) <= within
+          if d < far and distance(p, at) <= within and not link.off_map(surface, p)
             and surface.can_place_entity{ name = proto.name, position = p, force = force, build_check_type = defines.build_check_type.manual }
             and not taken(surface, force, p) then
             best, far = p, d

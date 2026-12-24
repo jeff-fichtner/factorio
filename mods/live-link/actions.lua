@@ -530,6 +530,9 @@ return function(link)
         -- None near the character: the nearest to the middle of the area is walked to.
         found = body.surface.find_nearest_enemy{ position = task.center, max_distance = task.radius, force = body.force }
       end
+      if found ~= nil and link.hidden(found) then
+        found = nil
+      end
       if found ~= task.target then
         task.route, task.asked = nil, nil
       end

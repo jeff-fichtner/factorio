@@ -6,7 +6,7 @@
 --
 -- The parts: this file holds the link, anything by name, walking, mining and building; own.lua the AI's
 -- character, runs and the pace of the game; look.lua reading at a glance; actions.lua what hands do;
--- route.lua belts, pipes, poles, inserters and blueprints.
+-- route.lua belts, pipes, poles, inserters and blueprints; sight.lua what the map shows, which a fair run is held to.
 --
 -- Game objects in answers are described with a handle ({ "$object": class, "$handle": n, ... });
 -- a request passes { "$handle": n } where it means that object. Handles live in this game
@@ -56,6 +56,8 @@ local function is_sequence(t)
 end
 
 local describe
+-- What the parts of the mod share.
+local link = {}
 
 local function describe_entries(source, depth)
   local out, n = {}, 0
@@ -93,6 +95,9 @@ describe = function(v, depth)
     return describe_entries(v, depth)
   end
   if class ~= nil then
+    if link.unseen(v) then
+      return { ["$object"] = class, ["$hidden"] = "not on the map as it was last seen" }
+    end
     local d = { ["$object"] = class, ["$handle"] = remember(v) }
     for _, field in ipairs(SUMMARY) do
       local ok, value = pcall(function() return v[field] end)
@@ -134,7 +139,9 @@ end
 -- rendering, settings, defines, storage, remote, commands) or a handle.
 local function root(target)
   if type(target) == "table" then
-    return resolve(target)
+    local object = resolve(target)
+    link.must_see(object)
+    return object
   end
   if type(target) ~= "string" then
     error("target must be a global's name or a handle")
@@ -156,6 +163,7 @@ local function walk(value, path)
       error("path step " .. i .. " (" .. tostring(key) .. ") is nil")
     end
     value = nextValue
+    link.must_see(value)
   end
   return value
 end
@@ -226,11 +234,12 @@ end
 
 -- Events ------------------------------------------------------------------------------------
 
--- What the parts of the mod share.
-local link = {}
 local mod_handlers = {}
 
 local function record_event(event)
+  if link.unseen_event(event) then
+    return
+  end
   local name = storage.event_names[event.name]
   local list = storage.events
   list[#list + 1] = { event = name, tick = event.tick, data = describe(event, 2) }
@@ -479,7 +488,11 @@ OPS.call = function(request)
     error("no method " .. tostring(request.method))
   end
   local args = resolve(request.args or {})
-  return results(table.pack(fn(table.unpack(args, 1, request.arg_count or #args))), request.depth or 2)
+  local count = request.arg_count or #args
+  if link.fair() then
+    return results(link.call_by_map(object, request.method, args, count), request.depth or 2)
+  end
+  return results(table.pack(fn(table.unpack(args, 1, count))), request.depth or 2)
 end
 
 OPS.release = function(request)
@@ -710,7 +723,9 @@ local function problems_of(surface, force, layout, resource)
   local problems = {}
   for i, e in ipairs(layout) do
     local proto = prototypes.entity[e.name]
-    if not surface.can_place_entity{ name = e.name, position = e.position, direction = e.direction, force = force, build_check_type = defines.build_check_type.manual } then
+    if link.off_map(surface, e.position) then
+      problems[#problems + 1] = { entity = i, name = e.name, problem = "not on the map yet" }
+    elseif not surface.can_place_entity{ name = e.name, position = e.position, direction = e.direction, force = force, build_check_type = defines.build_check_type.manual } then
       problems[#problems + 1] = { entity = i, name = e.name, problem = "blocked" }
     elseif proto.type == "mining-drill" then
       local r = proto.mining_drill_radius
@@ -936,7 +951,7 @@ OPS.sources = function(request)
     local d = distance(actor.position, entity.position)
     if d < far then
       local key = entity.name .. "@" .. entity.position.x .. "," .. entity.position.y
-      if not skip[key] then
+      if not skip[key] and not link.off_map(entity.surface, entity.position) then
         nearest, far = { ["$handle"] = 0, key = key, name = entity.name, position = entity.position, resource = entity.type == "resource", entity = entity }, d
       end
     end
@@ -968,7 +983,7 @@ OPS.capture = function(request)
   if request.area ~= nil then
     local surface = request.surface and game.surfaces[request.surface] or body_of(request).surface
     for _, e in pairs(surface.find_entities_filtered{ area = request.area, force = request.force or "player" }) do
-      if e.type ~= "character" then
+      if e.type ~= "character" and not link.hidden(e) then
         local recipe = nil
         if e.type == "assembling-machine" then
           local r = e.get_recipe()
@@ -1028,7 +1043,7 @@ OPS.status = function(request)
   local out = {}
   for i, e in ipairs(request.entities) do
     local found = surface.find_entity(e.name, e.position) or surface.find_entity("entity-ghost", e.position)
-    if found == nil then
+    if found == nil or link.hidden(found) then
       out[i] = { name = e.name, gone = true }
     else
       local d = { name = found.name, status = found.status and link.STATUS_NAMES[found.status] or nil }
@@ -1077,6 +1092,7 @@ link.describe, link.resolve, link.object_name, link.remember = describe, resolve
 link.position_of, link.distance, link.item_for, link.data_changes = position_of, distance, item_for, data_changes
 link.actor, link.body, link.new_task, link.finish = actor_of, body_of, new_task, finish
 
+require("sight")(link)
 require("own")(link)
 require("actions")(link)
 require("look")(link)

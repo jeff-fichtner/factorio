@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { constants, setPriority } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Link } from "./link.ts";
@@ -292,6 +293,8 @@ export class OwnGame {
       throw new Error(`the game could not be started: ${this.#exe}`);
     }
     game.unref();
+    // It takes all the processor it can get: whatever a person does on this computer goes first.
+    setPriority(game.pid, constants.priority.PRIORITY_BELOW_NORMAL);
     const started: Started = { pid: game.pid, save, window, started_at };
     writeFileSync(this.#startedFile, JSON.stringify(started, null, 2));
     return game.pid;

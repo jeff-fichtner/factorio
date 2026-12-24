@@ -247,8 +247,7 @@ export class Player {
     const near = [...this.standing.values()].filter((e) => /inserter|electric-pole|^pipe$|furnace|electric-mining-drill/.test(e.name) && gap(e) < 2.5)
       .sort((a, b) => large(a) - large(b) || gap(a) - gap(b)).slice(0, 12);
     for (const e of near) {
-      const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: e.$handle } });
-      if ((await this.task(task)).status !== "done") {
+      if ((await this.mine(e.$handle)).status !== "done") {
         continue;
       }
       this.standing.delete(at(e));
@@ -465,18 +464,26 @@ export class Player {
     const lying = Object.values(entities).filter((e) => /wreck|rock/.test(e.name) || (e.type === "tree" && Math.abs(e.position.x - plan.x) < w / 2 + 1 && Math.abs(e.position.y - plan.y) < h / 2 + 1));
     let gone = false;
     for (const e of lying) {
-      const mine = async () => (await this.task((await this.op<{ task: number }>("mine", { entity: { $handle: e.$handle } })).task));
-      let end = await mine();
-      if (/out of reach/.test(JSON.stringify(end.detail))) {
-        // Trees and rocks are worked from close by.
-        const { task } = await this.op<{ task: number }>("walk_to", { position: e.position, radius: 2 });
-        await this.task(task, 30);
-        this.position = (await this.op<{ position: Point }>("actor")).position;
-        end = await mine();
-      }
-      gone ||= end.status === "done";
+      gone ||= (await this.mine(e.$handle)).status === "done";
     }
     return gone;
+  }
+
+  /** Mines a thing in reach, or the tree, rock or wreck that is out of reach or stands before it from close by. */
+  async mine(handle: number): Promise<Task> {
+    let end: Task = { status: "none" };
+    for (let tries = 0; tries < 4; tries++) {
+      end = await this.task((await this.op<{ task: number }>("mine", { entity: { $handle: handle } })).task);
+      const { reason, position } = (end.detail ?? {}) as { reason?: string; position?: Point };
+      if (position === undefined || (reason !== "out of reach" && reason !== "something is in front of it")) {
+        return end;
+      }
+      // Trees and rocks are worked from close by.
+      const { task } = await this.op<{ task: number }>("walk_to", { position, radius: 2 });
+      await this.task(task, 30);
+      this.position = (await this.op<{ position: Point }>("actor")).position;
+    }
+    return end;
   }
 
   /** Walks a few tiles off a place, whichever side is open. */
@@ -578,8 +585,7 @@ export class Player {
 
   async mineEntity(entity: Entity): Promise<void> {
     await this.go(entity, 8.5);
-    const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: entity.$handle } });
-    const end = await this.task(task);
+    const end = await this.mine(entity.$handle);
     if (end.status !== "done") {
       throw new GameError(`could not take down ${entity.name} at ${at(entity)}: ${JSON.stringify(end.detail)}`);
     }

@@ -376,6 +376,22 @@ local function finish_mining(task, player, status, detail)
   finish(task, status, detail)
 end
 
+-- Points the character at an entity and answers where: at its middle, or at another part of it where something in front, a tree's crown say, covers that.
+-- Where all of it is covered, the answer also names what is in front.
+local function aim_at(player, entity)
+  local box, middle = entity.selection_box, entity.position
+  local w, h = (box.right_bottom.x - box.left_top.x) * 0.4, (box.right_bottom.y - box.left_top.y) * 0.4
+  local c = { x = (box.left_top.x + box.right_bottom.x) / 2, y = (box.left_top.y + box.right_bottom.y) / 2 }
+  for _, at in ipairs{ middle, { x = c.x, y = c.y + h }, { x = c.x - w, y = c.y + h }, { x = c.x + w, y = c.y + h }, { x = c.x - w, y = c.y }, { x = c.x + w, y = c.y }, { x = c.x, y = c.y - h }, { x = c.x - w, y = c.y - h }, { x = c.x + w, y = c.y - h } } do
+    player.update_selected_entity(at)
+    if player.selected == entity then
+      return at
+    end
+  end
+  player.update_selected_entity(middle)
+  return middle, player.selected
+end
+
 STEP.mine = function(task, player)
   local entity = task.entity
   if not entity.valid then
@@ -407,7 +423,15 @@ STEP.mine = function(task, player)
   end
   -- A chest whose contents do not fit is worked to the end and stays: the work begins again with nothing gained.
   -- Trees and rocks hold nothing, and where two overlap the work begins again when the other one falls.
-  if entity.type ~= "resource" and entity.type ~= "tree" and entity.type ~= "simple-entity" then
+  local aim, front = aim_at(player, entity)
+  -- What nature has in front falls first, if it is in reach.
+  if front ~= nil and not ((front.type == "tree" or front.type == "simple-entity") and player.can_reach_entity(front)) then
+    finish_mining(task, player, "failed", { reason = "something is in front of it", in_front = front.name, position = front.position })
+    return
+  end
+  if front ~= nil then
+    task.progress = nil
+  elseif entity.type ~= "resource" and entity.type ~= "tree" and entity.type ~= "simple-entity" then
     local progress = player.character_mining_progress
     if task.progress ~= nil and progress < task.progress - 0.5 then
       finish_mining(task, player, "failed", { reason = "no room in the inventory for what " .. entity.name .. " holds" })
@@ -415,8 +439,7 @@ STEP.mine = function(task, player)
     end
     task.progress = progress
   end
-  player.update_selected_entity(entity.position)
-  player.mining_state = { mining = true, position = entity.position }
+  player.mining_state = { mining = true, position = aim }
 end
 
 local function step_tasks()

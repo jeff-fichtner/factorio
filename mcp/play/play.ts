@@ -300,6 +300,7 @@ async function step(): Promise<boolean> {
   const group = research.at(at)!;
   f.wanted = group.wanted;
   f.ahead = at === -1 ? [] : research[at + 1]?.wanted ?? [];
+  f.later = at === -1 ? [] : research.slice(at + 1).flatMap((g) => g.wanted);
   // Rounds lie ready for the guns and for a nest that settles at the wall.
   const armed = [...p.standing.values()].some((e) => e.recipe === "firearm-magazine");
   f.extra = add(add({ ...ordered }, group.extra ?? {}), armed ? { "firearm-magazine": done.has("chemical-science-pack") ? 500 : 250, ...(done.has("military-2") ? { "piercing-rounds-magazine": 300 } : {}) } : {});

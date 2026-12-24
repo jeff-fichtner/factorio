@@ -28,8 +28,8 @@ export function waitsFor<S extends { plan?: Plan[]; after?: string }>(stages: S[
 }
 export const stackOf = (item: string) => DATA.stack[item] ?? 50;
 
-/** What no hand can make: its recipe takes a fluid, or it comes out of a furnace. */
-const byMachine = (item: string) => (recipes[recipeFor(item)]?.fluids?.length ?? 0) > 0 || item.endsWith("-plate") || item === "stone-brick" || item === "rocket-part";
+/** What no hand can make: its recipe takes a fluid, it comes out of a furnace, or it is for assemblers only. */
+const byMachine = (item: string) => item === "engine-unit" || (recipes[recipeFor(item)]?.fluids?.length ?? 0) > 0 || item.endsWith("-plate") || item === "stone-brick" || item === "rocket-part";
 
 const RAW = new Set(["iron-ore", "copper-ore", "coal", "stone", "water", "crude-oil", "wood", "petroleum-gas", "light-oil", "heavy-oil"]);
 const RECIPE_FOR: Record<string, string> = { "solid-fuel": "solid-fuel-from-light-oil" };
@@ -92,6 +92,8 @@ export class Factory {
   wanted: string[] = [];
   /** Technologies whose science is made ahead, so that machines never wait for the last few packs of one. */
   ahead: string[] = [];
+  /** All that is wanted later: labs work on that while what is wanted now waits for something to be built. */
+  later: string[] = [];
   /** Only fuel is brought round: everything else is wanted for building. */
   fuelOnly = false;
   #all: Entity[] = [];
@@ -260,7 +262,10 @@ export class Factory {
 
   /** Fills the research queue along the path to what is wanted. */
   async study(done: Set<string>): Promise<{ left: string[]; current?: string; progress: number }> {
-    const left = path(this.wanted, done);
+    const wanted = path(this.wanted, done);
+    const made = new Set(this.#all.map((e) => e.recipe));
+    const filler = researchable(wanted, done).length > 0 ? [] : researchable(path(this.later, done), done).filter((name) => Object.keys(technologies[name]!.packs ?? {}).every((pack) => made.has(pack)));
+    const left = [...wanted, ...filler.slice(0, 3).filter((name) => !wanted.includes(name))];
     const state = await this.p.op<{ research: { current?: string; progress: number } }>("state");
     // Packs are made for what is wanted now: anything else at the head of the queue would wait for its packs for ever.
     const astray = state.research.current !== undefined && left.length > 0 && !left.includes(state.research.current);

@@ -59,7 +59,9 @@ A server for the AI's own game is a second registration of the same files, with 
 ## A fair run
 `run` starts one with a name. While `fair` is on, everything a player could not do is refused: `lua`, `set`, any `call`
 that is not a reading method, instant builds, data-stage changes, acting through another character, and editing
-its save. Reading stays open. The run lives in the save, so it holds after a restart. Its record has what was refused,
+its save. Reading is held to the map: `find`, `get`, `call`, `terrain`, `sources`, `fit_build`, `route` and `fight` answer for ground that is charted, and
+for the nests and worms of others as they were when the character, a building or a radar last saw them (`seen_tick`), not for what settled since under
+the fog (`mods/live-link/sight.lua`). The run lives in the save, so it holds after a restart. Its record has what was refused,
 the deaths, what was done beyond a player before it began, and whether mods, the files of Live Link or prototypes changed under it;
 its start, loads and end are lines in the library's records. Outside a run nothing is refused.
 
@@ -102,15 +104,20 @@ tools in place. The mod's own files come in with `restart_game`.
   where, and the opening step it was), per outcome judged, and per research step seen done.
 
 ## Playing a run by script
-`play/` holds scripts that play one map, seed 1014, with the same requests the tools send. Each needs `PLAY_SETTINGS`: the name of a
-settings file like `.env`, with a port and a data folder of its own. Coordinates are in `play/layout.ts` and `play/oil.ts`, the
-order of building in `play/stages.ts`.
+`play/` holds scripts that play a map nobody has seen, with the same requests the tools send. Each needs `PLAY_SETTINGS`: the name of a
+settings file like `.env`, with a port and a data folder of its own.
+- `start.ts <name> [seed]` makes a game on a seed drawn at random, with the game's default settings, and begins a fair run on it. A seed is given only for practice.
+  Seeds that differ in the last bit only (102 and 103) make nearly the same map.
 - `play.ts <real seconds> [last stage]` plays from bare hands to the launch, and goes on where the game stands when started again. It also needs
-  `PLAY_SAFE`: an existing folder that gets a copy of every save. One at a time: two would pull one character two ways.
-- On each round it fills turrets and fires, builds the first stage that is not standing whole, researches what the next stages
-  need, clears nests that settle close, and launches the rocket once it is ready.
-- Once purple science and medium poles are known, plates come from an outpost on the iron 620 tiles north-east (`outpost.ts`): whenever they run low at home the
-  character builds or repairs it, fills its fires, and carries a load back along a way that keeps off the nests (`way.ts`).
+  `PLAY_SAFE`: an existing folder that gets a copy of every save and of the site. One at a time: two would pull one character two ways.
+- The site: `site.ts` works out where everything stands from what is charted when the game begins: which fields of ore, where the coal belt with its boilers runs, blocks
+  (`layout.ts`, `oil.ts`) on free land between them, pipes and poles over the ground (`lines.ts`), and guns wherever land leads up to it. It is kept as
+  `site-<game>.json` in the data folder. The order of building is in `stages.ts`.
+- What the starting ground does not show is looked for: `scout.ts` walks round the factory once machines run, and the map is read again every quarter of an hour
+  as radars add to it. Wells join the plan when a field of oil is on the map, and from 3h on the next iron does, as an outpost on a line of poles (`outpost.ts`),
+  dug from 7h on when plates run low.
+- On each round `play.ts` fills turrets and fires, builds the first stage that is not standing whole, researches what the next stages
+  need, clears nests that stand or settle too near, and launches the rocket once it is ready.
 - `tool.ts <tool> '<json>'` calls one tool of the server. `nests.ts` lists nests, `near.ts` enemies, `look.ts` buildings;
   `goto.ts`, `place.ts`, `remove.ts` and `burners.ts` do one thing by hand.
 

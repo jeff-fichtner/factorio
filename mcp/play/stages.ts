@@ -12,10 +12,11 @@ export const research: { wanted: string[]; extra?: Items }[] = [
   { wanted: ["gun-turret", "military", "electric-mining-drill"] },
   { wanted: ["automation", "logistic-science-pack", "radar"] },
   { wanted: ["physical-projectile-damage-1", "steel-processing", "weapon-shooting-speed-1", "fast-inserter", "automation-2", "advanced-material-processing", "repair-pack"] },
-  { wanted: ["heavy-armor", "physical-projectile-damage-2", "weapon-shooting-speed-2", "military-science-pack"], extra: { "steel-plate": 200 } },
-  { wanted: ["oil-gathering", "plastics", "sulfur-processing", "chemical-science-pack"], extra: { "steel-plate": 400 } },
+  { wanted: ["heavy-armor", "oil-gathering", "electric-energy-distribution-1"], extra: { "steel-plate": 300, "engine-unit": 10 } },
+  { wanted: ["military-science-pack", "physical-projectile-damage-2", "weapon-shooting-speed-2"], extra: { "steel-plate": 400 } },
+  { wanted: ["plastics", "sulfur-processing", "chemical-science-pack"], extra: { "steel-plate": 400 } },
   { wanted: ["mining-productivity-1", "productivity-module", "physical-projectile-damage-3", "weapon-shooting-speed-3", "research-speed-1"], extra: { "steel-plate": 400 } },
-  { wanted: ["electric-energy-distribution-1", "advanced-oil-processing", "lubricant", "low-density-structure", "mining-productivity-2"], extra: { "steel-plate": 400 } },
+  { wanted: ["advanced-oil-processing", "lubricant", "low-density-structure", "mining-productivity-2"], extra: { "steel-plate": 400 } },
   { wanted: ["railway", "advanced-material-processing-2", "production-science-pack", "utility-science-pack", "research-speed-2"], extra: { "steel-plate": 400 } },
   { wanted: ["rocket-fuel", "concrete", "physical-projectile-damage-4"], extra: { "steel-plate": 1200, "processing-unit": 400, "low-density-structure": 400, "rocket-fuel": 200, "electric-engine-unit": 200, concrete: 1000, pipe: 100 } },
   { wanted: ["rocket-silo"], extra: { "steel-plate": 1200, "processing-unit": 1200, "low-density-structure": 1000, "rocket-fuel": 1000, "electric-engine-unit": 200, concrete: 1000, pipe: 100 } },
@@ -95,20 +96,22 @@ export function stagesOf(parts: Record<string, Plan[]>, posts: Plan[][]): Stage[
   build("boiler 3");
   build("copper 2");
   build("radars");
-  build("military science");
   guns(0.75, 1, "logistic-science-pack");
   build("circuits 0-1", ["circuits 0", "circuits 1"]);
+  build("engines");
   build("steel 1");
-  for (const metal of ["iron", "copper"]) {
+  const faster = (metal: string) => {
     parts[`faster ${metal}`] = [0, 1, 2].flatMap((n) => parts[`${metal} ${n}`] ?? []).map((e) => (e.name === "stone-furnace" ? { ...e, name: "steel-furnace" } : e));
     build(`faster ${metal}`);
-  }
+  };
+  faster("iron");
+  build("boiler 4");
+  build("refineries", ["oil poles", "refineries", "oil water"]);
+  build("military science");
+  faster("copper");
   series("iron again");
   series("copper again");
   build("raw stone");
-  build("engines");
-  build("boiler 4");
-  build("refineries", ["oil poles", "refineries", "oil water"]);
   build("plastic and sulfur");
   build("advanced circuits");
   build("blue science");

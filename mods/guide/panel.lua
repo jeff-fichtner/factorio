@@ -36,11 +36,12 @@ return function(steps, book)
     return parts
   end
 
-  function M.where_line(position, task)
-    local way = task.at and steps.way(position, task.at)
-    if task.at == nil then
-      return nil
+  -- Where a task is, seen from the player; just what is there when the player is on another planet than the factory.
+  local function where_line(player, task, surface)
+    if player.physical_surface ~= surface then
+      return task.place
     end
+    local way = steps.way(player.physical_position, task.at)
     return { "", task.place, way and ": " .. way .. " of you." or ": right here." }
   end
 
@@ -51,10 +52,19 @@ return function(steps, book)
     end
   end
 
+  -- What a drawn panel has parts for: a panel drawn for other tasks has none for these.
+  local function shape(view, tasks)
+    local parts = { view }
+    for _, task in ipairs(tasks) do
+      parts[#parts + 1] = task.key .. (task.needs and " needs" or "") .. (task.at and " at" or "")
+    end
+    return table.concat(parts, "|")
+  end
+
   -- Draws the tasks anew. What is counted live is filled in by refresh.
   local function draw(player, view, tasks)
     M.close(player)
-    local frame = player.gui.left.add{ type = "frame", name = NAME, direction = "vertical" }
+    local frame = player.gui.left.add{ type = "frame", name = NAME, direction = "vertical", tags = { shape = shape(view, tasks) } }
     for i, task in ipairs(tasks) do
       if i > 1 then
         frame.add{ type = "line" }
@@ -85,14 +95,15 @@ return function(steps, book)
     end
   end
 
-  -- Puts the tasks on the player's screen: drawn again only when changed is true, with the counts and the way there brought up to date.
-  function M.show(player, view, tasks, stock, changed)
+  -- Puts the tasks on the player's screen: drawn again only when changed is true or other tasks are on it, with the counts and the way
+  -- there brought up to date.
+  function M.show(player, view, tasks, stock, surface, changed)
     if view == M.HIDDEN or #tasks == 0 then
       M.close(player)
       return
     end
     local frame = player.gui.left[NAME]
-    if changed or frame == nil then
+    if changed or frame == nil or frame.tags.shape ~= shape(view, tasks) then
       draw(player, view, tasks)
       frame = player.gui.left[NAME]
     end
@@ -105,7 +116,7 @@ return function(steps, book)
         box.needs.caption = needs_line(player, task, stock)
       end
       if box.where then
-        box.where.caption = M.where_line(player.physical_position, task)
+        box.where.caption = where_line(player, task, surface)
       end
     end
   end

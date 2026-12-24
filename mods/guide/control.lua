@@ -28,19 +28,21 @@ end
 
 local function start_place()
   for _, player in pairs(game.players) do
-    return math.floor(player.physical_position.x / 32), math.floor(player.physical_position.y / 32)
+    if player.physical_surface == surface_of() then
+      return player.physical_position
+    end
   end
-  local spawn = force_of().get_spawn_position(surface_of())
-  return math.floor(spawn.x / 32), math.floor(spawn.y / 32)
+  return force_of().get_spawn_position(surface_of())
 end
 
 local function begin()
   ready()
   storage.views = storage.views or {}
   storage.marks = storage.marks or {}
-  storage.tasks, storage.stock, storage.keys, storage.waiting = {}, {}, "", nil
-  local cx, cy = start_place()
-  storage.look = look.new_state(cx, cy)
+  storage.tasks, storage.stock, storage.keys, storage.waiting, storage.facts = {}, {}, "", nil, nil
+  local losses = storage.look and storage.look.losses or {}
+  storage.look = look.new_state(force_of(), surface_of(), start_place())
+  storage.look.losses = losses
 end
 
 local function keys_of(tasks)
@@ -76,7 +78,7 @@ end
 
 local function show(player, changed)
   local view = storage.views[player.index] or panel.FULL
-  panel.show(player, view, storage.tasks, storage.stock, changed)
+  panel.show(player, view, storage.tasks, storage.stock, surface_of(), changed)
   if changed then
     mark(player, view, storage.tasks)
   end
@@ -104,6 +106,21 @@ local function take(tasks, stock)
   end
 end
 
+-- Works out the list. An error in it is told once and written to the game's log, and the list on the screen stays: advice is not worth
+-- ending the player's game for.
+local function judge(facts)
+  local fine, tasks = pcall(steps.choose, facts, FEW)
+  if fine then
+    take(tasks, facts.stock)
+    return
+  end
+  if storage.told ~= tostring(tasks) then
+    storage.told = tostring(tasks)
+    log("guide: could not work out what to do: " .. storage.told)
+    game.print("The guide could not work out what to do, so its list stands still. Why is in the game's log.")
+  end
+end
+
 script.on_init(begin)
 script.on_configuration_changed(begin)
 
@@ -112,7 +129,7 @@ script.on_event(defines.events.on_tick, function(event)
   if storage.facts then
     local facts = storage.facts
     storage.facts = nil
-    take(steps.choose(facts, FEW), facts.stock)
+    judge(facts)
   else
     storage.facts = look.tick(storage.look, force_of(), surface_of())
   end
@@ -135,6 +152,12 @@ script.on_event(defines.events.on_gui_click, function(event)
   if task and task.at then
     game.get_player(event.player_index).set_controller{ type = defines.controllers.remote, position = task.at, surface = surface_of() }
   end
+end)
+
+-- While a player is away the list goes on without them.
+script.on_event(defines.events.on_player_joined_game, function(event)
+  ready()
+  show(game.get_player(event.player_index), true)
 end)
 
 script.on_event(defines.events.on_player_removed, function(event)
@@ -171,7 +194,7 @@ script.on_event(defines.events.on_entity_died, function(event)
   local entity = event.entity
   if entity.force == force_of() and event.force and event.force.name == "enemy" and entity.surface == surface_of() then
     local losses = storage.look.losses
-    losses[#losses + 1] = { tick = event.tick, name = entity.name, x = entity.position.x, y = entity.position.y }
+    losses[#losses + 1] = { tick = event.tick, name = entity.name, turret = entity.type:find("turret", 1, true) ~= nil, x = entity.position.x, y = entity.position.y }
     if #losses > 50 then
       table.remove(losses, 1)
     end
@@ -185,22 +208,19 @@ remote.add_interface("guide", {
   end,
   now = function()
     ready()
-    local state, facts = look.new_state(storage.look.land.cx, storage.look.land.cy), nil
+    local state, facts = look.new_state(force_of(), surface_of(), start_place()), nil
     state.losses = storage.look.losses
-    -- The first round finds the middle of the factory; when that is far off, the ground is gone over anew round it.
-    for _ = 1, 2 do
-      facts, state.look_at = nil, 0
-      while facts == nil do
-        facts = look.tick(state, force_of(), surface_of())
-      end
-      while state.land.passes < 2 do
-        look.tick(state, force_of(), surface_of())
-      end
+    while facts == nil do
+      facts = look.tick(state, force_of(), surface_of())
     end
     return { tasks = steps.choose(facts, FEW), lists = steps.lists(facts), facts = facts }
   end,
   judge = function(facts)
     ready()
     return steps.choose(facts, FEW)
+  end,
+  lists = function(facts)
+    ready()
+    return (steps.lists(facts))
   end,
 })

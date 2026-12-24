@@ -9,29 +9,38 @@ return function(play)
     return list and list[1] or "crafting"
   end
 
-  local resources, resource_time = {}, {}
+  local function amount_of(product)
+    return (product.amount or ((product.amount_min or 1) + (product.amount_max or 1)) / 2) * (product.probability or 1)
+  end
+
+  -- Units a minute a drill of mining speed 1 digs of each resource, from a well at its full yield.
+  local resources = {}
   for name, entity in pairs(prototypes.get_entity_filtered{ { filter = "type", type = "resource" } }) do
-    resources[name] = true
-    resource_time[name] = entity.mineable_properties.mining_time
+    local mined, units = entity.mineable_properties, 0
+    for _, product in pairs(mined.products or {}) do
+      units = units + amount_of(product)
+    end
+    resources[name] = units * MINUTE / mined.mining_time
   end
 
   local unlockers = {}
   for name, technology in pairs(prototypes.technology) do
     for _, effect in pairs(technology.effects) do
-      if effect.type == "unlock-recipe" and unlockers[effect.recipe] == nil then
-        unlockers[effect.recipe] = name
+      if effect.type == "unlock-recipe" then
+        unlockers[effect.recipe] = unlockers[effect.recipe] or {}
+        table.insert(unlockers[effect.recipe], name)
       end
     end
   end
 
   local kept = {}
-  -- The recipe meant for an item: { name, energy, ingredients, yield, category, enabled, unlocker }, or nil when nothing crafts it.
+  -- The recipe meant for an item: { name, energy, ingredients, yield, category, enabled, unlockers }, or nil when nothing crafts it.
   function M.recipe(item)
     if kept[item] == nil then
       local recipe = prototypes.recipe[play.recipes[item] or item]
       local found = false
       if recipe ~= nil and not resources[item] and item ~= "water" then
-        found = { name = recipe.name, energy = recipe.energy, ingredients = {}, category = category_of(recipe), enabled = recipe.enabled, unlocker = unlockers[recipe.name], yield = 1 }
+        found = { name = recipe.name, energy = recipe.energy, ingredients = {}, category = category_of(recipe), enabled = recipe.enabled, unlockers = unlockers[recipe.name] or {}, yield = 1 }
         for _, one in ipairs(recipe.ingredients) do
           found.ingredients[#found.ingredients + 1] = { name = one.name, amount = one.amount, type = one.type }
         end
@@ -53,7 +62,7 @@ return function(play)
   end
 
   function M.is_resource(item)
-    return resources[item] == true
+    return resources[item] ~= nil
   end
 
   function M.is_fluid(item)
@@ -69,9 +78,15 @@ return function(play)
     return prototypes.entity[machine].get_crafting_speed() * MINUTE / energy
   end
 
-  -- Units a minute one drill digs.
+  -- Units a minute one drill digs; of a well, at its full yield.
   function M.digs(drill, resource)
-    return prototypes.entity[drill].mining_speed * MINUTE / (resource_time[resource] or 1)
+    return prototypes.entity[drill].mining_speed * resources[resource]
+  end
+
+  -- How much a well gives, as a share of its full yield. Ore is dug at full speed to its last piece.
+  function M.yield(entity)
+    local prototype = entity.prototype
+    return prototype.infinite_resource and entity.amount / prototype.normal_resource_amount or 1
   end
 
   -- Watts of one steam engine.

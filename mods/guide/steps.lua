@@ -116,7 +116,15 @@ return function(play, book)
   end
 
   local function unlocked(recipe)
-    return recipe.enabled or recipe.unlocker ~= nil and facts.done[recipe.unlocker] == true
+    if recipe.enabled then
+      return true
+    end
+    for _, technology in ipairs(recipe.unlockers) do
+      if facts.done[technology] then
+        return true
+      end
+    end
+    return false
   end
 
   local function has_machine(machine)
@@ -282,6 +290,19 @@ return function(play, book)
     return on_path[tech] == true
   end
 
+  -- The step to get a recipe that is locked: of the technologies that open it, one on the way to the rocket, else the cheapest.
+  local function unlock(recipe)
+    local best, best_cost
+    for _, tech in ipairs(recipe.unlockers) do
+      local prototype = book.technology(tech)
+      local cost = (prototype.research_trigger and 0 or prototype.research_unit_count) + (leads_to_rocket(tech) and 0 or 1000000)
+      if best == nil or cost < best_cost or cost == best_cost and tech < best then
+        best, best_cost = tech, cost
+      end
+    end
+    return best and research(best)
+  end
+
   local function units_of(tech)
     local prototype = book.technology(tech)
     local icons = {}
@@ -414,8 +435,20 @@ return function(play, book)
     if drill == nil then
       return research(resource == "crude-oil" and "oil-gathering" or "electric-mining-drill")
     end
-    local patch = free_patch(resource)
-    if more == nil and patch == nil then
+    local patch, group = free_patch(resource), producers(resource)
+    local adding = more ~= nil and group ~= nil
+    local wells
+    if resource == "crude-oil" then
+      -- A well takes one pumpjack, so more of them go on the wells that are left, here or on another field.
+      wells = -(group and group.n or 0)
+      for _, one in ipairs(facts.patches) do
+        wells = wells + (one.name == resource and worked(one) and one.amount or 0)
+      end
+      if not adding or wells < 1 then
+        adding, wells = false, patch and patch.amount
+      end
+    end
+    if not adding and patch == nil then
       return scout(resource)
     end
     local each = book.digs(drill, resource)
@@ -425,7 +458,7 @@ return function(play, book)
     local count = math.max(1, math.min(play.at_once, math.ceil((more or wanted(resource)) / each)))
     local fields = { needs = { { drill, count } } }
     if resource == "crude-oil" then
-      count = math.max(1, math.min(count, patch.amount))
+      count = math.max(1, math.min(count, wells))
       fields.needs[1][2] = count
       fields.detail = "One on each well, with power, and a pipe to where the refinery goes."
     elseif drill == "burner-mining-drill" then
@@ -436,8 +469,7 @@ return function(play, book)
     else
       fields.detail = { "", "Each digs ", whole(each), " a minute. Power, and a belt or a furnace where they drop." }
     end
-    local group = producers(resource)
-    if more ~= nil and more ~= math.huge and group ~= nil then
+    if adding then
       fields.title = { "", "Add ", whole(count), " × ", name(drill), " on ", book.name(resource) }
       fields.at, fields.place = somewhere(group), { "", "Your ", book.name(resource) }
       return step("add", resource, fields)
@@ -559,7 +591,7 @@ return function(play, book)
     end
     return along(item, function()
       if not unlocked(recipe) then
-        return recipe.unlocker and research(recipe.unlocker)
+        return unlock(recipe)
       end
       local first
       for _, one in ipairs(recipe.ingredients) do
@@ -587,7 +619,7 @@ return function(play, book)
         end
         local first = (play.machines[recipe.category] or {})[1]
         local own = first and book.recipe(first)
-        return own and own.unlocker and research(own.unlocker)
+        return own and unlock(own)
       end
       local count, each = machines_for(item, recipe, machine, wanted(item))
       local crafts = count * book.crafts(machine, recipe.energy)
@@ -699,6 +731,13 @@ return function(play, book)
       end
       return nil
     end)
+  end
+
+  -- Packs in the bag do nothing until they are in a lab.
+  local function put_in_lab(item, count)
+    return step("put", item, {
+      title = { "", "Put ", whole(count), " × ", name(item), " in the ", name("lab") }, detail = "You carry them.", needs = { { item, count } }, at = facts.labs.at, place = "Your lab",
+    })
   end
 
   -- A step to make things by hand, while no machine can.
@@ -854,7 +893,10 @@ return function(play, book)
       add(step("setup", "lab", { title = { "", "Build ", whole(stage.labs), " × ", name("lab") }, detail = "With power, and an inserter for the packs.", needs = { { "lab", stage.labs } }, at = facts.power.at, place = "Your engines" }), for_it)
       if not assembles() then
         for _, pack in ipairs(current.packs) do
-          add(hand(pack.name, left * pack.amount), for_it)
+          local short = left * pack.amount - (facts.bag[pack.name] or 0)
+          if short > 0 then
+            add(hand(pack.name, short), for_it)
+          end
         end
       end
       return false
@@ -870,15 +912,19 @@ return function(play, book)
       if without * 4 > labs.n then
         flows = false
         local need = left * pack.amount
-        local stock = facts.stock[pack.name]
+        local stock, carried = facts.stock[pack.name], facts.bag[pack.name] or 0
+        local short = need - (labs.packs[pack.name] or 0)
         local s
+        if carried > 0 and carried >= math.min(short, 10) then
+          add(put_in_lab(pack.name, math.ceil(math.min(carried, math.max(short, 1)))), for_it)
+        end
         if stock and stock.n >= math.min(need, 10) then
           add(bring(pack.name, name("lab"), labs.at, stock.at, stock), for_it)
         end
         if stock and stock.n >= math.min(need, play.stock_lasts * stage.pace) then
           s = nil
         elseif not assembles() then
-          s = hand(pack.name, math.max(1, need - (labs.packs[pack.name] or 0)))
+          s = short > carried and hand(pack.name, math.max(1, short - carried)) or nil
         else
           s = supply(pack.name, true)
           local group = producers(pack.name)
@@ -919,7 +965,7 @@ return function(play, book)
     end
     local empty, empty_at = 0, nil
     for _, turret in ipairs(facts.turrets) do
-      if not turret.loaded and guards(turret) then
+      if turret.name == "gun-turret" and not turret.loaded and guards(turret) then
         empty, empty_at = empty + 1, empty_at or turret
       end
     end
@@ -927,14 +973,21 @@ return function(play, book)
       title = { "", "Put magazines in ", whole(empty), " × ", name("gun-turret") }, detail = { "", whole(rules.magazines), " each. An empty turret is lost, and what stands behind it." },
       needs = { { "firearm-magazine", empty * rules.magazines } }, at = empty_at, place = "One of them",
     })
-    if #facts.losses > 0 then
-      local last = facts.losses[#facts.losses]
+    -- A turret lost where a nest is being cleared is no attack on the factory.
+    local losses = {}
+    for _, loss in ipairs(facts.losses) do
+      if not loss.turret or guards(loss) then
+        losses[#losses + 1] = loss
+      end
+    end
+    if #losses > 0 then
+      local last = losses[#losses]
       local now = collect("now", urgent, "You are under attack")
       if magazines and empty * 3 >= #facts.turrets then
         now(magazines, "Biters are taking your buildings.")
       else
         now(has_machine("gun-turret") and step("defend", "gun-turret", {
-          title = "Fight off the biters", detail = { "", whole(#facts.losses), " lost in the last ", whole(rules.lost_minutes), " minutes, the last a ", book.name(last.name), ". Turrets there, with magazines in them, stop the next ones." },
+          title = "Fight off the biters", detail = { "", whole(#losses), " lost in the last ", whole(rules.lost_minutes), " minutes, the last a ", book.name(last.name), ". Turrets there, with magazines in them, stop the next ones." },
           needs = { { "gun-turret", 4 }, { "firearm-magazine", 4 * rules.magazines } }, at = last, place = "Where it was lost",
         }) or research("gun-turret"), "What they take has to be built again.")
       end
@@ -944,21 +997,8 @@ return function(play, book)
     -- Nests that smoke reaches or that stand near, by the side of the factory they are on.
     local threats = {}
     for _, nest in ipairs(facts.nests) do
-      if nest.spawners > 0 then
-        local edge, far
-        for _, cell in pairs(facts.cells) do
-          local dx, dy = (cell[1] + 0.5) * 32 - nest.x, (cell[2] + 0.5) * 32 - nest.y
-          local d = dx * dx + dy * dy
-          if far == nil or d < far then
-            edge, far = cell, d
-          end
-        end
-        if edge then
-          edge, far = { x = (edge[1] + 0.5) * 32, y = (edge[2] + 0.5) * 32 }, math.sqrt(far)
-        end
-        if far and (nest.smoke or far < rules.near) then
-          threats[#threats + 1] = { nest = nest, edge = edge, far = far }
-        end
+      if nest.far and (nest.smoke or nest.far < rules.near) then
+        threats[#threats + 1] = { nest = nest, edge = nest.edge, far = nest.far }
       end
     end
     table.sort(threats, function(a, b)
@@ -1126,12 +1166,20 @@ return function(play, book)
 
   local function silo(add)
     local parts = book.recipe(play.rocket_part)
+    local carried, chest = facts.bag[play.silo] or 0, facts.stock[play.silo]
+    if facts.silo == nil and (carried > 0 or chest) then
+      add(step("place", play.silo, {
+        title = { "", "Put down the ", name(play.silo) }, detail = "It takes 9 × 9 tiles, power, and inserters for what goes in.", needs = { { play.silo, 1 } },
+        at = carried == 0 and chest.at or nil, place = "The chest it is in",
+      }), "The rocket is made in it.")
+      return
+    end
     if facts.silo == nil then
       local recipe, needs, short = book.recipe(play.silo), {}, nil
       for _, one in ipairs(recipe.ingredients) do
         needs[#needs + 1] = { one.name, one.amount }
         local held = facts.stock[one.name]
-        if short == nil and (held == nil or held.n < one.amount) then
+        if short == nil and (held and held.n or 0) + (facts.bag[one.name] or 0) < one.amount then
           short = supply(one.name)
         end
       end

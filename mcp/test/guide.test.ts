@@ -117,8 +117,8 @@ describe("what it says in a situation", () => {
   });
 
   it("puts an attack before science, and no safety at all where there are no enemies", async () => {
-    const losses = [{ tick: 499_000, name: "stone-furnace", x: 60, y: 0 }];
-    const nests = [{ x: 120, y: 16, spawners: 3, worms: 1, smoke: true }];
+    const losses = [{ tick: 499_000, name: "stone-furnace", turret: false, x: 60, y: 0 }];
+    const nests = [{ x: 120, y: 16, spawners: 3, worms: 1, smoke: true, edge: { x: 48, y: 16 }, far: 72 }];
     const attacked = await judge(sound({ losses, nests }));
     assert.equal(attacked[0]!.kind, "now");
     assert.deepEqual(attacked[0]!.at, { ...losses[0] });
@@ -127,8 +127,65 @@ describe("what it says in a situation", () => {
     assert.ok((await judge(sound({ losses, nests, enemies: false }))).every((t) => t.kind !== "now" && t.kind !== "safety"));
   });
 
-  it("asks for magazines where turrets of the factory are empty, not for one left far away", async () => {
-    const tasks = await judge(sound({ turrets: [{ x: 60, y: 0, loaded: false }, { x: 900, y: 0, loaded: false }] }));
+  it("takes a turret lost at a nest far off for no attack", async () => {
+    const lost = { tick: 499_000, name: "gun-turret", turret: true, x: 900, y: 0 };
+    assert.ok((await judge(sound({ losses: [lost] }))).every((t) => t.kind !== "now"));
+    assert.equal((await judge(sound({ losses: [{ ...lost, x: 60 }] })))[0]!.kind, "now");
+  });
+
+  it("asks for pumpjacks by what a well gives, on wells that are free, and else for a new field", async () => {
+    const facts = sound();
+    for (const tech of ["oil-gathering", "oil-processing", "fluid-handling", "sulfur-processing", "plastics", "advanced-circuit", "chemical-science-pack", "engine", "automation-2"]) {
+      facts.done[tech] = true;
+    }
+    facts.research = { name: "low-density-structure", count: 300, seconds: 45, progress: 0, packs: [{ name: PACKS[2], amount: 1 }] };
+    facts.queue = ["low-density-structure"];
+    facts.labs.with = {};
+    facts.recipes["chemical-science-pack"] = group("assembling-machine-2", 6, 20, idle("starved", 6, { missing: { sulfur: 6 } }));
+    facts.recipes.sulfur = group("chemical-plant", 1, 60, idle("starved", 1, { missing: { "petroleum-gas": 1 } }));
+    facts.recipes["basic-oil-processing"] = group("oil-refinery", 3, 36, idle("starved", 3, { missing: { "crude-oil": 3 } }));
+    facts.drills["crude-oil"] = group("pumpjack", 1, 60, { chunks: { "12,0": true } });
+    const [more] = await judge(facts);
+    assert.equal(more!.key, "add:crude-oil");
+    assert.deepEqual(more!.needs, [["pumpjack", 4]], "the field has five wells");
+    facts.drills["crude-oil"] = group("pumpjack", 5, 60, { chunks: { "12,0": true } });
+    assert.equal((await judge(facts))[0]!.key, "scout:crude-oil");
+    facts.patches.push({ name: "crude-oil", amount: 8, x: -300, y: 0, chunks: { "-10,0": true } });
+    assert.equal((await judge(facts))[0]!.key, "setup:crude-oil");
+    assert.equal(await game.lua('return prototypes.entity["crude-oil"].mineable_properties.products[1].amount * prototypes.entity.pumpjack.mining_speed * 60'), 600);
+    facts.drills["crude-oil"] = group("pumpjack", 5, 12_000, { chunks: { "12,0": true } });
+    assert.deepEqual((await judge(facts)).map((t) => t.key).filter((key) => /^(add|setup|scout):crude-oil/.test(key)), []);
+  });
+
+  it("takes a recipe for open when any of its technologies is done, and opens it by one on the way", async () => {
+    const facts = sound();
+    facts.labs.with = {};
+    facts.research = { name: "production-science-pack", count: 100, seconds: 30, progress: 0, packs: [{ name: "production-science-pack", amount: 1 }] };
+    facts.queue = ["production-science-pack"];
+    const every: string[] = await game.lua("local out = {} for name in pairs(prototypes.technology) do out[#out + 1] = name end return out");
+    facts.done = Object.fromEntries(every.filter((t) => !["rocket-silo", "circuit-network", "concrete", "electric-energy-distribution-1"].includes(t)).map((t) => [t, true]));
+    const { science } = await game.lua(`return remote.call("guide", "lists", helpers.json_to_table([==[${JSON.stringify(facts)}]==]))`);
+    assert.ok((Object.values(science) as Task[]).every((t) => !t.key.startsWith("research:")), "railway has opened iron sticks");
+  });
+
+  it("knows what the player carries: packs go to the lab, a silo is put down", async () => {
+    const early = sound();
+    early.done = { "steam-power": true, electronics: true, "automation-science-pack": true };
+    early.recipes = { "iron-plate": early.recipes["iron-plate"], "copper-plate": early.recipes["copper-plate"] };
+    early.research = { name: "automation", count: 10, seconds: 10, progress: 0, packs: [{ name: PACKS[0], amount: 1 }] };
+    early.queue = ["automation"];
+    early.labs.with = {};
+    const keys = async (bag: Record<string, number>) => (await judge({ ...early, bag })).filter((t) => t.kind === "science").map((t) => t.key);
+    assert.ok((await keys({})).includes("craft:automation-science-pack"));
+    const carrying = await keys({ "automation-science-pack": 10 });
+    assert.ok(carrying.includes("put:automation-science-pack") && !carrying.includes("craft:automation-science-pack"), carrying.join(" "));
+    const every: string[] = await game.lua("local out = {} for name in pairs(prototypes.technology) do out[#out + 1] = name end return out");
+    const late = sound({ research: undefined, queue: [], done: Object.fromEntries(every.map((name) => [name, true])), bag: { "rocket-silo": 1 } });
+    assert.equal((await judge(late)).find((t) => t.kind === "rocket")!.key, "place:rocket-silo");
+  });
+
+  it("asks for magazines where turrets of the factory are empty, not for one left far away nor for one that shoots no magazines", async () => {
+    const tasks = await judge(sound({ turrets: [{ name: "gun-turret", x: 60, y: 0, loaded: false }, { name: "gun-turret", x: 900, y: 0, loaded: false }, { name: "flamethrower-turret", x: 60, y: 8, loaded: false }] }));
     assert.equal(titles(tasks.filter((t) => t.kind === "safety"))[0], "Put magazines in 1 × gun turret");
   });
 
@@ -174,6 +231,16 @@ describe("what it knows", () => {
     assert.equal(titles(Object.values(await game.lua('return remote.call("guide", "tasks")')))[0], "Research automation");
   });
 
+  it("finds the factory from wherever the player stands when the guide is turned on", async () => {
+    const { facts } = await now();
+    const cells = Object.keys(facts.cells).length;
+    await game.lua("game.players[1].teleport({ 3000, 0 })");
+    const far = await now();
+    await game.lua("game.players[1].teleport({ 16, -55 })");
+    assert.equal(Object.keys(far.facts.cells).length, cells);
+    assert.ok(cells > 0);
+  });
+
   it("knows nests the map shows, not one that settled where nobody looks nor one off the map", async () => {
     const places = await game.lua(`local s, f, out = game.surfaces.nauvis, game.forces.player, {}
       for _, wanted in ipairs({ true, false }) do
@@ -202,6 +269,13 @@ describe("the panel", () => {
     appendFileSync(join(data, "mods", "guide", "control.lua"), `
       remote.add_interface("guide-hands", {
         click = function(event) script.get_event_handler(defines.events.on_gui_click)(event) end,
+        bag = function() local n = 0 for _, count in pairs(remote.call("guide", "now").facts.bag) do n = n + count end return n end,
+        left_behind = function(player)
+          local all = storage.tasks
+          storage.tasks = { all[1] }
+          show(player, true)
+          storage.tasks = all
+        end,
         key = function(event) script.get_event_handler("guide-toggle")(event) end,
       })`);
     const mod = join(data, "mods", "guide-eye");
@@ -224,10 +298,12 @@ describe("the panel", () => {
           local after = first and event.tick - first
           if after == 60 then
             seen.full = read(panel, {})
+            seen.bag = remote.call("guide-hands", "bag")
           elseif after == 61 then
             remote.call("guide-hands", "click", { player_index = player.index, element = where, button = defines.mouse_button_type.left, alt = false, control = false, shift = false })
           elseif after == 62 then
             seen.on_map = player.controller_type == defines.controllers.remote
+            seen.bag_on_map = remote.call("guide-hands", "bag")
             remote.call("guide-hands", "key", { player_index = player.index, input_name = "guide-toggle", cursor_position = { 0, 0 } })
           elseif after == 63 then
             seen.titles = read(panel, {})
@@ -237,6 +313,10 @@ describe("the panel", () => {
             remote.call("guide-hands", "key", { player_index = player.index, input_name = "guide-toggle", cursor_position = { 0, 0 } })
           elseif after == 65 then
             seen.back = panel ~= nil
+            remote.call("guide-hands", "left_behind", player)
+            seen.behind = #player.gui.left["guide-panel"].children
+          elseif after == 130 then
+            seen.caught_up = #panel.children
             helpers.write_file("panel.json", helpers.table_to_json(seen))
           end
         end
@@ -250,6 +330,9 @@ describe("the panel", () => {
     assert.ok(labels.includes("Research automation"), labels.join("\n"));
     assert.ok(labels.some((l) => /1\/2/.test(l)), `one of two labs is in the bag:\n${labels.join("\n")}`);
     assert.ok(labels.some((l) => /tiles .* of you\.|right here\./.test(l)), labels.join("\n"));
+    assert.ok(seen.bag > 0);
+    assert.equal(seen.bag_on_map, seen.bag);
+    assert.deepEqual([seen.behind, seen.caught_up], [1, 5], "a panel drawn for another list is drawn anew: three tasks and two lines");
     assert.equal(seen.on_map, true, "a click on where it is shows the place on the map");
     assert.deepEqual(seen.titles.map(plain), ["Research automation", "Build 2 × lab", "Craft 10 × automation science pack by hand"]);
     assert.deepEqual([seen.hidden, seen.back], [true, true]);

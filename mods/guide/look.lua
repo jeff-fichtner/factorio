@@ -112,7 +112,7 @@ return function(play, book)
       return
     end
     local group = count(facts.drills, target.name, entity, state)
-    group.capacity = group.capacity + book.digs(entity.name, target.name)
+    group.capacity = group.capacity + book.digs(entity.name, target.name) * book.yield(target)
     group.chunks = group.chunks or {}
     group.chunks[key_of(cx, cy)] = true
   end
@@ -181,7 +181,7 @@ return function(play, book)
     elseif entity.type == "fluid-turret" then
       rounds = entity.get_fluid_count()
     end
-    facts.turrets[#facts.turrets + 1] = { x = position.x, y = position.y, loaded = rounds > 0 }
+    facts.turrets[#facts.turrets + 1] = { name = entity.name, x = position.x, y = position.y, loaded = rounds > 0 }
   end
 
   local function read_chest(facts, entity)
@@ -228,7 +228,8 @@ return function(play, book)
   local function bag_of()
     local bag = {}
     for _, player in pairs(game.connected_players) do
-      local inventory = player.get_main_inventory()
+      -- While the player looks at the map, the bag is still the character's.
+      local inventory = (player.character or player).get_main_inventory()
       for _, one in pairs(inventory and inventory.get_contents() or {}) do
         bag[one.name] = (bag[one.name] or 0) + one.count
       end
@@ -277,7 +278,7 @@ return function(play, book)
     return red > 2 * green and red > 2 * blue
   end
 
-  local function read_nests(land, force, surface, cx, cy, area)
+  local function read_nests(force, surface, cx, cy, area)
     local nests = surface.find_entities_filtered{ area = area, type = { "unit-spawner", "turret" }, force = "enemy" }
     if #nests == 0 then
       return nil
@@ -345,7 +346,7 @@ return function(play, book)
       if state.built[key] == nil and surface.count_entities_filtered{ area = area, type = M.kinds, force = force, limit = 1 } > 0 then
         state.built[key] = { cx, cy }
       end
-      land.nests[key] = read_nests(land, force, surface, cx, cy, area)
+      land.nests[key] = read_nests(force, surface, cx, cy, area)
       local known = land.ore[key]
       if known == nil or game.tick - known.tick > play.look.ore_again then
         land.ore[key] = { tick = game.tick, cx = cx, cy = cy, found = read_ore(surface, cx, cy, area) }
@@ -425,6 +426,41 @@ return function(play, book)
     return done
   end
 
+  -- The part of the factory nearest to each nest with spawners, so many comparisons a tick: both lists can be long. True when all are done.
+  local function measure(round, land)
+    local facts = round.facts
+    if facts.nests == nil then
+      facts.nests, round.measured, round.cells = {}, 0, {}
+      for _, nest in pairs(land.nests) do
+        facts.nests[#facts.nests + 1] = nest
+      end
+      for _, cell in pairs(facts.cells) do
+        round.cells[#round.cells + 1] = cell
+      end
+    end
+    local left = play.look.compare
+    while left > 0 and round.measured < #facts.nests do
+      round.measured = round.measured + 1
+      local nest = facts.nests[round.measured]
+      nest.edge, nest.far = nil, nil
+      if nest.spawners > 0 then
+        local least
+        for _, cell in ipairs(round.cells) do
+          local dx, dy = (cell[1] + 0.5) * CHUNK - nest.x, (cell[2] + 0.5) * CHUNK - nest.y
+          local d = dx * dx + dy * dy
+          if least == nil or d < least then
+            least, nest.edge = d, cell
+          end
+        end
+        if least then
+          nest.edge, nest.far = { x = (nest.edge[1] + 0.5) * CHUNK, y = (nest.edge[2] + 0.5) * CHUNK }, math.sqrt(least)
+        end
+        left = left - #round.cells
+      end
+    end
+    return round.measured == #facts.nests
+  end
+
   local function finish(state, facts, force, surface)
     local land = state.land
     facts.queue = {}
@@ -447,10 +483,6 @@ return function(play, book)
     end
     facts.patches, facts.water, facts.surveyed = land.patches or {}, land.water, land.passes > 0
     facts.dark = land.known_dark or land.dark
-    facts.nests = {}
-    for _, nest in pairs(land.nests) do
-      facts.nests[#facts.nests + 1] = nest
-    end
     -- The sweep goes round the middle of the factory. It starts anew only when that has moved well away.
     local n, sx, sy = 0, 0, 0
     for _, cell in pairs(facts.cells) do
@@ -527,8 +559,10 @@ return function(play, book)
       end
       state.round = round
     elseif round.facts.made then
-      state.round = nil
-      return finish(state, round.facts, force, surface)
+      if measure(round, land) then
+        state.round = nil
+        return finish(state, round.facts, force, surface)
+      end
     elseif round.done then
       -- A tick of its own: some 70 rates and 200 technologies.
       rates(round.facts, force, surface)
@@ -539,8 +573,22 @@ return function(play, book)
     return nil
   end
 
-  function M.new_state(cx, cy)
-    return { look_at = 0, losses = {}, built = {}, land = M.new_land(cx, cy) }
+  -- The start of all looking: finds every chunk with a building, once, and goes round the middle of them, or round start while there are none.
+  function M.new_state(force, surface, start)
+    local state = { look_at = 0, losses = {}, built = {} }
+    for _, entity in pairs(surface.find_entities_filtered{ type = M.kinds, force = force }) do
+      M.built(state, entity.position)
+    end
+    local n, sx, sy = 0, 0, 0
+    for _, cell in pairs(state.built) do
+      n, sx, sy = n + 1, sx + cell[1], sy + cell[2]
+    end
+    local cx, cy = chunk_of(start)
+    if n > 0 then
+      cx, cy = math.floor(sx / n + 0.5), math.floor(sy / n + 0.5)
+    end
+    state.land = M.new_land(cx, cy)
+    return state
   end
 
   return M

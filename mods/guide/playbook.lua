@@ -147,5 +147,7 @@ return {
     first_chunks = 6,
     -- Ticks before the ore of a chunk is added up again.
     ore_again = 36000,
+    -- Distances between nests and parts of the factory worked out in one tick.
+    compare = 2000,
   },
 }

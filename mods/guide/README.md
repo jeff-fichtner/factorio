@@ -4,6 +4,11 @@ A Factorio mod that keeps the top three things to do now in the top left of the 
 the bigger goal it serves, the step, what it needs and how much of that you carry, where it is, and why it is on the list.
 Only you see it. It needs no AI and no other program.
 
+![The panel in a grown factory, with the place of its second task shown on the map](../../plans/images/2026-12-guide-place.jpg)
+
+What a task needs is green when you carry it, yellow when you can craft the rest by hand from what you carry, and red when
+something is missing.
+
 - **F8** collapses the panel to the three titles, then hides it, then brings the full panel back. The key can be changed
   under Settings, Controls.
 - **Click on where a thing is** to see the place on the map. The three places also carry their number, on the map and on the

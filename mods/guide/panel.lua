@@ -7,6 +7,7 @@ return function(steps, book)
   local ACCENT = { 0.98, 0.66, 0.22 }
   local QUIET = { 0.68, 0.68, 0.68 }
   local HAVE = "[color=0.4,0.9,0.4]"
+  local CRAFT = "[color=1,0.85,0.35]"
   local LACK = "[color=1,0.55,0.4]"
 
   -- How much shows, one after the other with the key.
@@ -23,7 +24,14 @@ return function(steps, book)
     return made
   end
 
-  -- "3/8" of each thing a task needs, green once it is in the bag. For the silo, chests count too.
+  -- Whether the player can craft so many of an item by hand, right now, from what is in the bag.
+  local function can_craft(player, item, count)
+    local recipe = book.recipe(item)
+    return recipe ~= nil and player.force.recipes[recipe.name].enabled and player.get_craftable_count(recipe.name) * recipe.yield >= count
+  end
+
+  -- "3/8" of each thing a task needs: green once it is in the bag, yellow while what is short can be crafted from the bag. For the silo,
+  -- chests count too.
   local function needs_line(player, task, stock)
     local parts = { "" }
     for i, need in ipairs(task.needs) do
@@ -31,7 +39,7 @@ return function(steps, book)
       if task.stock and stock[need[1]] then
         held = held + stock[need[1]].n
       end
-      parts[#parts + 1] = (i > 1 and "   " or "") .. book.icon(need[1]) .. " " .. (held >= need[2] and HAVE or LACK) .. steps.whole(math.min(held, need[2])) .. "/" .. steps.whole(need[2]) .. "[/color]"
+      parts[#parts + 1] = (i > 1 and "   " or "") .. book.icon(need[1]) .. " " .. (held >= need[2] and HAVE or can_craft(player, need[1], need[2] - held) and CRAFT or LACK) .. steps.whole(math.min(held, need[2])) .. "/" .. steps.whole(need[2]) .. "[/color]"
     end
     return parts
   end
@@ -80,7 +88,9 @@ return function(steps, book)
           label(box, task.detail, "default")
         end
         if task.needs then
-          label(box, "", "default-semibold").name = "needs"
+          local needs = label(box, "", "default-semibold")
+          needs.name = "needs"
+          needs.tooltip = "Green: you carry it. Yellow: you can craft the rest by hand from what you carry. Red: something is missing."
         end
         if task.at then
           local where = label(box, "", "default")

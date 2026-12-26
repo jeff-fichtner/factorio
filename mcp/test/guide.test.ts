@@ -241,6 +241,16 @@ describe("what it knows", () => {
     assert.ok(cells > 0);
   });
 
+  it("takes a radar that stands alone for no part of the factory", async () => {
+    const { facts } = await now();
+    await game.lua(`local s = game.surfaces.nauvis
+      local at = s.find_non_colliding_position("radar", { 200, 200 }, 100, 1)
+      s.create_entity{ name = "radar", position = at, force = "player", raise_built = true }`);
+    const after = (await now()).facts;
+    assert.equal(after.radars, facts.radars + 1);
+    assert.deepEqual(after.cells, facts.cells);
+  });
+
   it("knows nests the map shows, not one that settled where nobody looks nor one off the map", async () => {
     const places = await game.lua(`local s, f, out = game.surfaces.nauvis, game.forces.player, {}
       for _, wanted in ipairs({ true, false }) do
@@ -330,6 +340,7 @@ describe("the panel", () => {
     assert.ok(labels.includes("Research automation"), labels.join("\n"));
     assert.ok(labels.some((l) => /1\/2/.test(l)), `one of two labs is in the bag:\n${labels.join("\n")}`);
     assert.ok(labels.some((l) => /tiles .* of you\.|right here\./.test(l)), labels.join("\n"));
+    assert.match(JSON.stringify(seen.full), /color=1,0\.85,0\.35\]1/, "the second lab can be crafted from the bag");
     assert.ok(seen.bag > 0);
     assert.equal(seen.bag_on_map, seen.bag);
     assert.deepEqual([seen.behind, seen.caught_up], [1, 5], "a panel drawn for another list is drawn anew: three tasks and two lines");

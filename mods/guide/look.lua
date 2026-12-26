@@ -133,8 +133,11 @@ return function(play, book)
   end
 
   local function read_utility(facts, entity)
-    stands(facts, entity)
     local kind, power = entity.type, facts.power
+    -- A radar often stands alone far out, and is no part of the factory to guard.
+    if kind ~= "radar" then
+      stands(facts, entity)
+    end
     local position = entity.position
     if kind == "generator" then
       power.engines = power.engines + 1

@@ -66,8 +66,8 @@ local function mark(player, view, tasks)
       if task.at then
         for _, mode in ipairs({ "chart", "game" }) do
           marks[#marks + 1] = rendering.draw_text{
-            text = tostring(i), color = { 0.98, 0.66, 0.22 }, scale = mode == "chart" and 2 or 3, target = { x = task.at.x, y = task.at.y }, surface = surface_of(),
-            players = { player.index }, render_mode = mode, alignment = "center", vertical_alignment = "middle", scale_with_zoom = mode == "chart",
+            text = tostring(i), color = { 0.98, 0.66, 0.22 }, scale = 2, target = { x = task.at.x, y = task.at.y }, surface = surface_of(),
+            players = { player.index }, render_mode = mode, alignment = "center", vertical_alignment = "middle", scale_with_zoom = true,
           }
         end
       end

@@ -1,6 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -10,6 +8,7 @@ import { DataStage } from "./data-stage.ts";
 import { cost, expand, Library, outcomes, rank, stepsDone, type LayoutEntity, type Point } from "./library.ts";
 import { Link } from "./link.ts";
 import { OwnGame } from "./own-game.ts";
+import { settledFile } from "./settled-file.ts";
 import { registerOwnGameTools } from "./own-game-tools.ts";
 import { PartlyBuilt, placeAsPlayer, registerPlayerTools, waitFor } from "./player-tools.ts";
 import { text, type RunState, type ToolContext } from "./tool-context.ts";
@@ -20,7 +19,7 @@ const link = new Link(config.port);
 const library = new Library(config.library);
 const dataStage = new DataStage(config.mods);
 
-const game = config.ownData === undefined ? undefined : new OwnGame({ install: config.install, data: config.ownData, port: config.port, window: config.ownWindow }, link);
+const game = config.ownData === undefined ? undefined : new OwnGame({ install: config.install, data: config.ownData, port: config.port }, link);
 
 const server = new McpServer({ name: "factorio-live", version: "0.2.0" });
 
@@ -107,23 +106,6 @@ server.registerTool("screenshot", {
   const data = await settledFile(file, 15_000);
   return { content: [{ type: "image" as const, data: data.toString("base64"), mimeType: "image/png" }] };
 });
-
-/** The file once it exists and its size has stopped changing: the game writes screenshots after the tick. */
-async function settledFile(file: string, timeoutMs: number): Promise<Buffer> {
-  const until = Date.now() + timeoutMs;
-  let last = -1;
-  while (Date.now() < until) {
-    if (existsSync(file)) {
-      const size = statSync(file).size;
-      if (size > 0 && size === last) {
-        return readFileSync(file);
-      }
-      last = size;
-    }
-    await sleep(200);
-  }
-  throw new Error(`the game did not write ${file} within ${timeoutMs} ms (is FACTORIO_SCRIPT_OUTPUT the game's script-output folder?)`);
-}
 
 const wait = z.number().int().min(0).max(600).optional().describe("Seconds to wait for it to finish (default 60; 0 returns at once with the task id)");
 

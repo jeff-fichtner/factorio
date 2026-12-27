@@ -22,7 +22,6 @@ The server stops at start, naming the one missing.
 | `FACTORIO_LIBRARY` | The library folder (`../library`): standard builds, the opening book, the records of play |
 | `FACTORIO_MODS` | A person's game: the mods folder, which holds Live Link; data-stage changes are written into it |
 | `FACTORIO_OWN_DATA` | The AI's own game: its data folder, in place of the two above. Made on first use; refused inside `%APPDATA%\Factorio` |
-| `FACTORIO_OWN_WINDOW` | The AI's own game, optional: `allow` lets it open a window (see below) |
 
 They live in `.env` (not in git; `.env.example` lists them). Registered with Claude Code as:
 
@@ -38,7 +37,7 @@ claude mcp add --scope user factorio-ai -- node --env-file=C:/dev/games/factorio
 ```
 
 ## The AI's own game
-- `game_status` tells apart: running, not answering (loading, paused, stuck), crashed, not running, and
+- `game_status` tells apart: running, not answering (loading, paused, stuck), crashed, ended by its watch, not running, and
   taken by a game these tools did not start, which they never stop.
 - `new_game` (seed, preset, map settings, difficulty), `start_game`, `load_game`, `save_game`, `saves`,
   `stop_game`, `restart_game`, `copy_save`. Stopping and loading ask what becomes of the unsaved game.
@@ -52,13 +51,36 @@ claude mcp add --scope user factorio-ai -- node --env-file=C:/dev/games/factorio
   computer's processor: every tick is still worked out, so the larger the factory, the lower the limit. On a map
   23 minutes old it reached 113 times normal. `wait` runs fast until something has come about. `idle_after` slows
   the game while nobody asks anything. Pausing cuts the link, so the tools never pause.
-- **A window** is where pictures come from. It is refused unless `FACTORIO_OWN_WINDOW=allow`: the Steam
-  version signs in to Steam when it opens a window, and writes `player-data.json` and achievements to the
-  Steam Cloud of whoever is signed in, whatever data folder it runs in. Without a window it does not use Steam.
+- **A window** is where pictures come from. It opens from a copy of the program that reaches neither Steam nor the web (next section).
+  Without a window the game runs from the install folder, and does not use Steam.
 - **Save files.** `read_save` and `edit_save`. A save is a zip. Its script, description and texts are plain, and
   are replaced in the file. The map (`level.dat*`, `script.dat`) is the game's own binary format, which differs by
   version and is not documented, so the game changes that itself: it loads a copy, runs the change, saves. An edit is always
   a new save, kept only if the game loads it.
+
+## A window sends nothing out
+The Steam version signs in to Steam when it opens a window, and writes `player-data.json` and achievements to the Steam Cloud of
+whoever is signed in, whatever data folder it runs in. So a window opens from a copy of the program in the data folder
+(`program/bin/x64/own-game.exe`), which reads the installed game's data and has its own saves and settings.
+
+| What the game could send | How | What closes it |
+|---|---|---|
+| Achievements, Steam Cloud, friends | `steam_api64.dll` | The copy has a library of that name with no Steam in it (`no-steam.ts`), and starts without Steam's variables |
+| Crash reports, sign-in, mods, updates | The game's one web client | Its proxy is a port of this computer where nobody listens; uploading crash logs is off |
+| What is being played, to Discord's friends | Discord knows games by the program's name | The copy has another name. NVIDIA's app, which rewrites the player's `config.ini` when a `factorio.exe` starts, passes it over too |
+
+- **Before a start** `closed.ts` writes all this, reads it back, and refuses the window when anything is open. The game's own log then has to say that it found
+  no Steam and makes no sound, and the player's own files, in `%APPDATA%\Factorio` and in Steam's cloud folder, have to be as they were.
+- **The player goes first.** No window opens while a program with a window runs from a Steam library folder, whatever its name, nor when less than
+  4 GB of memory would stay free.
+- **A watch** (`guard.ps1`) runs beside the window. It ends the game at once when a game of the player's starts, when it reaches beyond this computer, when a library of
+  Steam's is in it, or when less than 3 GB of memory is free. What was not saved is lost. When the watch ends, Windows ends the game.
+  It keeps the window below all others and the game below normal priority, and lets it start no other program. `watched.json` in the
+  data folder has the most memory the last one took.
+- **A new version of the game** opens no window until its program is known: `closed.ts` has the SHA-256 of those that are. To add one, look at three things:
+  the program imports only Windows' own libraries and `steam_api64.dll`, and from that no function `no-steam.ts` lacks; `--sync-mods` on a save with a mod
+  that is missing logs `Setting CURL proxy` and reaches the proxy (the last test in `window.test.ts` does this without a window); and the log of the first window says
+  `Steam API could not be initialized`.
 
 ## A fair run
 `run` starts one with a name. While `fair` is on, everything a player could not do is refused: `lua`, `set`, any `call`
@@ -123,6 +145,8 @@ settings file like `.env`, with a port and a data folder of its own.
   dug from 7h on when plates run low.
 - On each round `play.ts` fills turrets and fires, builds the first stage that is not standing whole, researches what the next stages
   need, clears nests that stand or settle too near, and launches the rocket once it is ready.
+- `pictures.ts <folder of saves> <list> <folder to write to>` takes pictures of a game played without a window, from copies of its saves.
+  `rocket-3-pictures.json` lists those of the third run.
 - `tool.ts <tool> '<json>'` calls one tool of the server. `nests.ts` lists nests, `near.ts` enemies, `look.ts` buildings;
   `goto.ts`, `place.ts` and `remove.ts` do one thing by hand.
 
@@ -138,5 +162,6 @@ need:
 | `FACTORIO_TEST_DATA` | A folder for the test games' data folders (under `out/`) |
 | `FACTORIO_TEST_SAVE` | A copy of a save to host (under `out/`) |
 
-No test opens a window, because of Steam Cloud. So pictures, and the player's own character in a window, are
+No test opens the game in a window. `window.test.ts` starts a small program in its place (`test/stand-in/`), whose window lies outside the
+screen, and runs the closed-off copy of the game without a window. So pictures drawn by the game, and the player's own character in a window, are
 not covered by them.

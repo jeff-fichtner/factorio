@@ -1,0 +1,10 @@
+[
+  { "name": "2026-12-rocket-3-opening", "save": "01aa29b3-play-0h13", "x": -14, "y": 22, "across": 60 },
+  { "name": "2026-12-rocket-3-factory", "save": "01aa29b3-play-13h42", "x": -45, "y": -8, "across": 190 },
+  { "name": "2026-12-rocket-3-hidden", "save": "01aa29b3-play-13h42", "x": 200, "y": -300, "across": 60, "refused": true },
+  { "name": "2026-12-rocket-3-labs", "save": "01aa29b3-play-23h50", "x": -38, "y": -10, "across": 50 },
+  { "name": "2026-12-rocket-3-oil", "save": "01aa29b3-play-23h50", "x": -65, "y": -52, "across": 64 },
+  { "name": "2026-12-rocket-3-silo", "save": "rocket-3-end", "x": -65, "y": -29, "across": 44 },
+  { "name": "2026-12-rocket-3-outpost", "save": "rocket-3-end", "x": 430, "y": 225, "across": 80 },
+  { "name": "2026-12-rocket-3-wells", "save": "rocket-3-end", "x": 310, "y": 255, "across": 64 }
+]

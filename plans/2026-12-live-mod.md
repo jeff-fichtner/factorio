@@ -87,7 +87,7 @@ Tested on 2.1.28 without a window, unless it says otherwise.
 
 | Point | Result |
 |---|---|
-| Start, stop, restart | Built. Start 1 to 2 s. In a window: tried once, 11 s, then stopped for good (below). |
+| Start, stop, restart | Built. Start 1 to 2 s. In a window: from a copy that reaches neither Steam nor the web (below). |
 | Saves, new game, load, save | Built. A new game 4 s, a save under 0.3 s. |
 | Its own character | Built without a window. In a window, tried once: the player took the character over, and it walked, gathered, crafted and went on after a save. |
 | Fair play | Built, kept in the save. |
@@ -105,13 +105,16 @@ with `reload`, changing between window and none).
 On 2026-12-23 at 01:10 the one windowed run changed Jeff's Steam Cloud, though it ran on its own data folder and was
 killed, not closed. The game rewrote `player-data.json`, created `achievements-modded.dat`, and Steam
 uploaded both (change 42). `achievements.dat` and `config.ini` kept their checksums, and Steam's log has the saves as
-unmodified. Nothing was put back. A window is refused by default since. What was found by reading, not by trying:
+unmodified. Nothing was put back. What was found by reading, not by trying:
 - No setting of the game's keeps it off Steam. `enable-blueprint-storage-cloud-sync` and `enable-steam-networking`
   were both off in that run.
 - Without a window the game does not start Steam's part at all, and the folder's checksums stayed the same around every
   such run.
 - The version of the game from factorio.com has no Steam in it. Steam owners are said to get it by
   linking their account; not tried.
+
+A window now opens from a copy of the program without Steam's library, with its web requests sent to nobody and a watch beside it that closes it when Jeff starts a
+game. On 2026-12-26 such a copy ran in a window with nothing of Steam's changed. How it is closed off, and what refuses it, is in `mcp/README.md`.
 
 ## Step 7: a whole fair game, to the rocket
 **Done: the third run launched a rocket at 24h09**, on a map drawn at random that nobody had looked at.

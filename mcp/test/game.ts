@@ -116,12 +116,11 @@ export async function connectOwnGame(name: string): Promise<{ client: Client; da
       socket.close(() => done(port));
     });
   });
-  const { FACTORIO_OWN_WINDOW: _, ...env } = process.env;
   const client = new Client({ name: "test", version: "0" });
   await client.connect(new StdioClientTransport({
     command: process.execPath,
     args: [resolve(import.meta.dirname, "..", "src", "server.ts")],
-    env: { ...env, FACTORIO_LIVE_PORT: String(port), FACTORIO_INSTALL: required("FACTORIO_INSTALL"), FACTORIO_LIBRARY: freshLibrary(data), FACTORIO_OWN_DATA: data } as Record<string, string>,
+    env: { ...process.env, FACTORIO_LIVE_PORT: String(port), FACTORIO_INSTALL: required("FACTORIO_INSTALL"), FACTORIO_LIBRARY: freshLibrary(data), FACTORIO_OWN_DATA: data } as Record<string, string>,
   }));
   return { client, data, port };
 }

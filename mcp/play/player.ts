@@ -73,7 +73,7 @@ export class Player {
     const port = Number(need("FACTORIO_LIVE_PORT"));
     this.link = new Link(port);
     this.data = need("FACTORIO_OWN_DATA");
-    this.game = new OwnGame({ install: need("FACTORIO_INSTALL"), data: this.data, port, window: false }, this.link);
+    this.game = new OwnGame({ install: need("FACTORIO_INSTALL"), data: this.data, port }, this.link);
   }
 
   async op<T = Record<string, unknown>>(name: string, params: Record<string, unknown> = {}, timeout = 30_000): Promise<T> {

@@ -3,7 +3,8 @@
 # that keeps failing ends it too, and Windows ends the game when the watch itself is gone. It keeps the window below all others.
 #
 # It is started before the game: writes guard.json once it is awake, waits for started.json, which names the game, and
-# writes guard.json again once it holds it. Why it ended the game is in stopped.json. With -Look it only answers which
+# writes guard.json again once it holds it, once it has looked at everything and found nothing wrong, and once it has seen
+# the window below all others. Why it ended the game is in stopped.json. With -Look it only answers which
 # game of the player's runs now, or nothing.
 param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string]$Library, [int]$LeastFreeMb, [switch]$Look)
 $ErrorActionPreference = 'Stop'
@@ -22,6 +23,7 @@ public static class Windows {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
   [DllImport("user32.dll", SetLastError = true)] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder name, int length);
   [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int process);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder name, ref int length);
@@ -29,7 +31,7 @@ public static class Windows {
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, byte[] limits, int size);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 
-  // The visible windows, each with the process it belongs to.
+  // The visible windows from the top down, each with the process it belongs to.
   public static List<KeyValuePair<IntPtr, int>> All() {
     var found = new List<KeyValuePair<IntPtr, int>>();
     if (!EnumWindows((window, unused) => {
@@ -52,15 +54,28 @@ public static class Windows {
   }
 
   // Puts a process's windows below all others, leaving their size, their place and the keyboard alone. Answers whether
-  // one of them had the keyboard.
+  // one of them had the keyboard. It only asks for it and does not wait, as a window that hangs would keep it waiting.
   public static bool PutBelow(int process) {
     var front = false;
     foreach (var window in All()) {
       if (window.Value != process) continue;
       front |= GetForegroundWindow() == window.Key;
-      SetWindowPos(window.Key, new IntPtr(1), 0, 0, 0, 0, 0x13);
+      SetWindowPos(window.Key, new IntPtr(1), 0, 0, 0, 0, 0x4013);
     }
     return front;
+  }
+
+  // Whether a process has a window, and none of another program's is below it but the desktop.
+  public static bool IsBelow(int process) {
+    var seen = false;
+    foreach (var window in All()) {
+      if (window.Value == process) { seen = true; continue; }
+      if (!seen) continue;
+      var name = new StringBuilder(256);
+      GetClassNameW(window.Key, name, name.Capacity);
+      if (name.ToString() != "Progman" && name.ToString() != "WorkerW") return false;
+    }
+    return seen;
   }
 
   // Ties a process to this one: it ends when this one does, however that ends, because Windows then closes the job's
@@ -123,7 +138,8 @@ if ($reason) {
   Write-Json 'stopped.json' @{ pid = 0; at = [DateTime]::UtcNow.ToString('o'); reason = $reason }
   exit
 }
-Write-Json 'guard.json' @{ pid = $PID; game = 0 }
+$says = @{ pid = $PID; game = 0; looked = $false; below = $false }
+Write-Json 'guard.json' $says
 
 $until = [DateTime]::UtcNow.AddSeconds(30)
 $id = 0
@@ -136,7 +152,8 @@ $game = Get-Process -Id $id
 $null = $game.Handle
 if (-not [Windows]::Program($id).StartsWith($here, 'OrdinalIgnoreCase')) { throw "process $id is not the AI's own game" }
 [Windows]::Tie($game.Handle)
-Write-Json 'guard.json' @{ pid = $PID; game = $id }
+$says.game = $id
+Write-Json 'guard.json' $says
 
 $failures = 0
 $leastFree = [double]::MaxValue
@@ -149,21 +166,29 @@ while (-not $game.HasExited) {
   try {
     # Often while the game starts, when its window appears.
     if ([Windows]::PutBelow($id)) { $front++ }
+    if (-not $says.below -and [Windows]::IsBelow($id)) {
+      $says.below = $true
+      Write-Json 'guard.json' $says
+    }
     if ([DateTime]::UtcNow -ge $nextLook) {
       $nextLook = [DateTime]::UtcNow.AddSeconds(1)
+      $reason = Find-PlayersGame
       $game.Refresh()
       $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1KB
       $leastFree = [Math]::Min($leastFree, $free)
       $most = [Math]::Max($most, $game.PrivateMemorySize64 / 1MB)
-      $reason = Find-PlayersGame
       if (-not $reason) { $reason = Find-WayOut }
       if (-not $reason -and $free -lt $LeastFreeMb) { $reason = "only $([int]$free) MB of memory was free" }
+      $failures = 0
+      if (-not $reason -and -not $says.looked) {
+        $says.looked = $true
+        Write-Json 'guard.json' $says
+      }
     }
-    $failures = 0
   } catch {
     # A process that is just starting or ending can't always be looked into, so one failure is not the end of it.
     $failures++
-    if ($failures -ge 5) { $reason = "the watch over it failed: $_" }
+    if (-not $reason -and $failures -ge 5) { $reason = "the watch over it failed: $_" }
   }
   if ($reason -and -not $game.HasExited) {
     # Written first, so that whoever finds the game gone finds the reason too.

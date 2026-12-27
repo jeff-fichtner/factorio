@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { GameError, type Link } from "../src/link.ts";
@@ -31,12 +32,12 @@ const NOON = 0;
 export async function takePictures(game: OwnGame, link: Link, data: string, saves: string, pictures: Picture[], to: string): Promise<{ failed: number }> {
   let failed = 0;
   mkdirSync(to, { recursive: true });
-  mkdirSync(join(data, "saves"), { recursive: true });
   for (const save of new Set(pictures.map((p) => p.save))) {
-    copyFileSync(join(saves, `${save}.zip`), join(data, "saves", `${save}.zip`));
-    const { seconds } = await game.start(save, true);
-    console.log(`${save}: open after ${seconds} s`);
+    // Under a name no save of the game's own has.
+    const { name: copy } = game.copyIn(join(saves, `${save}.zip`), `${save}-${randomUUID()}`);
     try {
+      const { seconds } = await game.start(copy, true);
+      console.log(`${save}: open after ${seconds} s`);
       for (const picture of pictures.filter((p) => p.save === save)) {
         const came = await take(link, data, picture, to);
         console.log(`  ${picture.name}: ${came.says}`);
@@ -45,6 +46,7 @@ export async function takePictures(game: OwnGame, link: Link, data: string, save
     } finally {
       const stopped = await game.stop({ discard: true });
       console.log(`  closed; the player's own files changed meanwhile: ${JSON.stringify(stopped.players_files_changed ?? stopped.note)}`);
+      rmSync(join(data, "saves", `${copy}.zip`));
     }
   }
   return { failed };

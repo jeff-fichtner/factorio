@@ -70,7 +70,8 @@ whoever is signed in, whatever data folder it runs in. So a window opens from a 
 | What is being played, to Discord's friends | Discord knows games by the program's name | The copy has another name. NVIDIA's app, which rewrites the player's `config.ini` when a `factorio.exe` starts, passes it over too |
 
 - **Before a start** `closed.ts` writes all this, reads it back, and refuses the window when anything is open. The game's own log then has to say that it found
-  no Steam and makes no sound, and the player's own files, in `%APPDATA%\Factorio` and in Steam's cloud folder, have to be as they were.
+  no Steam and makes no sound, the player's own files, in `%APPDATA%\Factorio` and in Steam's cloud folder, have to be as they were, and the watch has to have looked at everything once and
+  seen the window below all others.
 - **The player goes first.** No window opens while a program with a window runs from a Steam library folder, whatever its name, nor when less than
   4 GB of memory would stay free.
 - **A watch** (`guard.ps1`) runs beside the window. It ends the game at once when a game of the player's starts, when it reaches beyond this computer, when a library of

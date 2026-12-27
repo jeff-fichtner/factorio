@@ -63,6 +63,9 @@ static class StandIn {
     if (does == "reach") { new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp).BeginConnect("192.0.2.1", 9, null, null); }
     if (does == "library") { LoadLibraryW(Environment.GetEnvironmentVariable("STAND_IN_LIBRARY")); }
 
+    // Its window answers nobody any more, a while after it has started well.
+    if (does == "hang") { new System.Threading.Timer(unused => Application.OpenForms[0].BeginInvoke(new Action(() => Thread.Sleep(60000))), null, 6000, Timeout.Infinite); }
+
     var port = int.Parse(After("--enable-lua-udp"));
     var socket = new UdpClient(new IPEndPoint(IPAddress.Loopback, port));
     while (true) {

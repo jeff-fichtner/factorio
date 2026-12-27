@@ -13,8 +13,8 @@ import { readZip, writeZip } from "./zip.ts";
 /** Where the AI's own game lives: a data folder that is nobody else's, and the port its Live Link answers on. */
 export interface OwnGameSettings { install: string; data: string; port: number; standIn?: StandIn }
 
-/** For a program that stands in for the game in a test: its SHA-256, the folder that counts as a Steam library, and the memory it needs. */
-export interface StandIn { sum: string; library: string; needsMb: number }
+/** For a program that stands in for the game in a test: its SHA-256, the folder that counts as a Steam library, the memory it needs, and another script to watch it. */
+export interface StandIn { sum: string; library: string; needsMb: number; guard?: string }
 
 /**
  * The game these tools started last, written down in the data folder as it starts, so that another session finds it.
@@ -22,8 +22,11 @@ export interface StandIn { sum: string; library: string; needsMb: number }
  */
 interface Started { pid: number; save: string; window: boolean; started_at: string; players_files?: string[] }
 
-/** What the watch over a window writes down (guard.ps1): that it is awake and over which game, and why it ended one. */
-interface Guard { pid: number; game: number }
+/**
+ * What the watch over a window writes down (guard.ps1): that it is awake and over which game, whether it has looked at
+ * everything once and seen the window below all others, and why it ended a game.
+ */
+interface Guard { pid: number; game: number; looked: boolean; below: boolean }
 interface Stopped { pid: number; at: string; reason: string }
 
 /** How long after the moment written down a process may have begun and still be the one started then. */
@@ -295,9 +298,9 @@ export class OwnGame {
     if (theirs !== undefined) {
       throw new Error(`a window is refused: ${theirs}; try again when it is closed`);
     }
-    // One that is up in a window already gives its memory back before the next one starts.
-    const needs = this.isUp() && this.#started()!.window ? 0 : standIn?.needsMb ?? WINDOW_NEEDS_MB;
-    const free = Math.round(freemem() / 2 ** 20);
+    const needs = standIn?.needsMb ?? WINDOW_NEEDS_MB;
+    // The one that is up gives its memory back before the next one starts.
+    const free = Math.round(freemem() / 2 ** 20) + ((await this.#look()).ours?.megabytes ?? 0);
     if (free < needs + LEFT_FREE_MB) {
       throw new Error(`a window is refused: ${free} MB of memory is free, the game takes up to ${needs} MB, and ${LEFT_FREE_MB} MB has to stay free for the rest of the computer`);
     }
@@ -314,11 +317,13 @@ export class OwnGame {
     let character: unknown;
     try {
       if (window) {
-        await this.#mustBeWatched(pid);
+        await this.#watchSays(pid, "take hold of it", () => true);
       }
       ping = await this.#answers(pid);
       if (window) {
         await this.#mustHaveStartedClosed();
+        await this.#watchSays(pid, "look at everything once", (guard) => guard.looked);
+        await this.#watchSays(pid, "see its window below all others", (guard) => guard.below);
       }
       character = await this.#link.request("own_character");
     } catch (error) {
@@ -352,7 +357,7 @@ export class OwnGame {
     for (const old of [this.#guardFile, this.#stoppedFile, this.#startedFile, join(this.#settings.data, "watched.json")]) {
       rmSync(old, { force: true });
     }
-    startGuard(this.#settings.data, this.#settings.standIn?.library);
+    startGuard(this.#settings.data, this.#settings.standIn?.library, undefined, this.#settings.standIn?.guard);
     const until = Date.now() + GUARD_WAKES_MS;
     while (readJson<Guard>(this.#guardFile) === undefined) {
       const stopped = readJson<Stopped>(this.#stoppedFile);
@@ -363,12 +368,16 @@ export class OwnGame {
     }
   }
 
-  /** Waits until the watch holds the game that was just started: from then on the game ends when the watch does. */
-  async #mustBeWatched(pid: number): Promise<void> {
+  /** Waits until the watch holds the game that was just started, from when on the game ends with the watch, and says something of it. */
+  async #watchSays(pid: number, what: string, says: (guard: Guard) => boolean): Promise<void> {
     const until = Date.now() + GUARD_WAKES_MS;
-    while (readJson<Guard>(this.#guardFile)?.game !== pid) {
+    while (true) {
+      const guard = readJson<Guard>(this.#guardFile);
+      if (guard?.game === pid && says(guard)) {
+        return;
+      }
       if (!isUp(pid) || Date.now() > until) {
-        throw new Error(`the game was stopped as it started: ${isUp(pid) ? "the watch did not take hold of it" : "it ended by itself"}`);
+        throw new Error(`the game was stopped as it started: ${isUp(pid) ? `the watch did not ${what}` : "it ended by itself"}`);
       }
       await sleep(20);
     }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createSocket } from "node:dgram";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
@@ -10,7 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { closedProgram, closeOff, mustBeClosed, OWN_PROGRAM } from "../src/closed.ts";
 import { takePictures } from "../play/pictures.ts";
-import { startGuard } from "../src/guard.ts";
+import { GUARD_SCRIPT, startGuard } from "../src/guard.ts";
 import { Link } from "../src/link.ts";
 import { OwnGame, type StandIn } from "../src/own-game.ts";
 import { tool } from "./game.ts";
@@ -58,6 +58,14 @@ async function until(what: () => Promise<boolean> | boolean, seconds = 20): Prom
   }
 }
 
+/** A link nobody asks anything, closed at once. */
+class Unasked extends Link {
+  constructor() {
+    super(1);
+    this.close();
+  }
+}
+
 describe("a window through the tools", () => {
   it("is refused by each of them for a program nobody has looked at, and nothing is made for it", async () => {
     const client = new Client({ name: "test", version: "0" });
@@ -89,14 +97,6 @@ describe("the copy of the program", () => {
     new OwnGame({ install, data, port: 1 }, new Unasked()).prepare();
     return closeOff(install, data);
   };
-  /** A link nobody asks anything, closed at once. */
-  class Unasked extends Link {
-    constructor() {
-      super(1);
-      this.close();
-    }
-  }
-
   it("is closed off as it is made", () => {
     process.env["SteamAppId"] = "427520";
     process.env["NO_PROXY"] = "*";
@@ -149,10 +149,10 @@ describe("a game in a window", () => {
   const others: ChildProcess[] = [];
 
   /** The own game with a stand-in, which does one thing wrong when told to. */
-  const open = async (does?: string, needsMb = 0): Promise<OwnGame> => {
+  const open = async (does?: string, needsMb = 0, guard?: string): Promise<OwnGame> => {
     const port = await freePort();
     link = new Link(port);
-    const standIn: StandIn = { sum, library: LIBRARY, needsMb };
+    const standIn: StandIn = { sum, library: LIBRARY, needsMb, guard };
     game = new OwnGame({ install, data, port, standIn }, link);
     if (does === undefined) {
       delete process.env["STAND_IN_DOES"];
@@ -188,11 +188,11 @@ describe("a game in a window", () => {
     } finally {
       delete process.env["SteamAppId"];
     }
-    await until(async () => ((await link.request("about")) as { windows_below: string }).windows_below === "");
-    const about = (await link.request("about")) as { arguments: string; variables: Record<string, string>; priority: string; another_program: string };
+    const about = (await link.request("about")) as { windows_below: string; arguments: string; variables: Record<string, string>; priority: string; another_program: string };
     assert.match(about.arguments, /--config\n.*config\.ini\n--load-game\n.*a\.zip\n--disable-audio\n/);
     assert.equal(about.variables["SteamAppId"], undefined);
     assert.equal(about.variables["SDL_WINDOW_ACTIVATE_WHEN_SHOWN"], "0");
+    assert.equal(about.windows_below, "");
     assert.equal(about.priority, "BelowNormal");
     assert.equal(about.another_program, "refused");
     const stopped = await game.stop({ discard: true });
@@ -207,6 +207,30 @@ describe("a game in a window", () => {
 
   it("does not open when less than 4 GB of memory would stay free", async () => {
     await assert.rejects((await open(undefined, 1_000_000)).start("a", true), /a window is refused: \d+ MB of memory is free, the game takes up to 1000000 MB, and 4000 MB has to stay free/);
+  });
+
+  it("goes on when the one to come after it would find too little memory", async () => {
+    const own = await open();
+    await own.start("a", true);
+    const greedy = new OwnGame({ install, data, port: 1, standIn: { sum, library: LIBRARY, needsMb: 1_000_000 } }, new Unasked());
+    await assert.rejects(greedy.mayOpen(true), /a window is refused: \d+ MB of memory is free/);
+    assert.equal(own.isUp(), true);
+  });
+
+  it("closes when the player starts a game while its window hangs", async () => {
+    await (await open("hang")).start("a", true);
+    await sleep(8_000);
+    assert.equal(game.isUp(), true);
+    play();
+    await until(() => !game.isUp(), 10);
+    assert.match(String((await game.status()).note), /a game of the player's runs/);
+  });
+
+  it("is stopped as it starts when the watch cannot look", async () => {
+    const blind = join(folder, "blind.ps1");
+    writeFileSync(blind, readFileSync(GUARD_SCRIPT, "utf8").replace("netstat.exe -ano", "no-such-program.exe"));
+    await assert.rejects((await open(undefined, 0, blind)).start("a", true), /the game was ended as it started: the watch over it failed/);
+    assert.equal(game.isUp(), false);
   });
 
   it("closes when the player starts a game, and says so", async () => {
@@ -231,10 +255,14 @@ describe("a game in a window", () => {
     const to = join(folder, "pictures");
     mkdirSync(saves, { recursive: true });
     writeFileSync(join(saves, "b.zip"), "");
+    // The game's own save of that name is another one, and stays.
+    writeFileSync(join(data, "saves", "b.zip"), "its own");
     const picture = { save: "b", x: 0, y: 0, across: 50 };
     const own = await open();
     assert.deepEqual(await takePictures(own, link, data, saves, [{ ...picture, name: "one" }, { ...picture, name: "hidden", refused: true }], to), { failed: 1 });
     assert.deepEqual([...readFileSync(join(to, "one.jpg")).subarray(0, 2)], [0xff, 0xd8]);
+    assert.deepEqual(readdirSync(join(data, "saves")).sort(), ["a.zip", "b.zip"]);
+    assert.equal(readFileSync(join(data, "saves", "b.zip"), "utf8"), "its own");
     assert.equal(own.isUp(), false);
   });
 

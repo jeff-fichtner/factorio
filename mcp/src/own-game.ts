@@ -45,7 +45,7 @@ export type Unsaved = { save_as: string } | { discard: true };
 const START_TIMEOUT_MS = 180_000;
 const MOD = resolve(import.meta.dirname, "..", "..", "mods", "live-link");
 
-/** What a game with a window takes at its most, and what has to stay free for everything else on the computer. */
+/** What a game with a window takes at its most (3,934 MB, while it loads), and what has to stay free for everything else on the computer. */
 const WINDOW_NEEDS_MB = 4_000;
 const LEFT_FREE_MB = 4_000;
 

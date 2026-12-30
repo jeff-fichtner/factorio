@@ -87,7 +87,7 @@ Tested on 2.1.28 without a window, unless it says otherwise.
 
 | Point | Result |
 |---|---|
-| Start, stop, restart | Built. Start 1 to 2 s. In a window: tried once, 11 s, then stopped for good (below). |
+| Start, stop, restart | Built. Start 1 to 2 s. In a window: from a copy that reaches neither Steam nor the web (below). |
 | Saves, new game, load, save | Built. A new game 4 s, a save under 0.3 s. |
 | Its own character | Built without a window. In a window, tried once: the player took the character over, and it walked, gathered, crafted and went on after a save. |
 | Fair play | Built, kept in the save. |
@@ -105,13 +105,16 @@ with `reload`, changing between window and none).
 On 2026-12-23 at 01:10 the one windowed run changed Jeff's Steam Cloud, though it ran on its own data folder and was
 killed, not closed. The game rewrote `player-data.json`, created `achievements-modded.dat`, and Steam
 uploaded both (change 42). `achievements.dat` and `config.ini` kept their checksums, and Steam's log has the saves as
-unmodified. Nothing was put back. A window is refused by default since. What was found by reading, not by trying:
+unmodified. Nothing was put back. What was found by reading, not by trying:
 - No setting of the game's keeps it off Steam. `enable-blueprint-storage-cloud-sync` and `enable-steam-networking`
   were both off in that run.
 - Without a window the game does not start Steam's part at all, and the folder's checksums stayed the same around every
   such run.
 - The version of the game from factorio.com has no Steam in it. Steam owners are said to get it by
   linking their account; not tried.
+
+A window now opens from a copy of the program without Steam's library, with its web requests sent to nobody and a watch beside it that closes it when Jeff starts a
+game. On 2026-12-26 it opened five times for the pictures of the third run: Steam's files and Jeff's own were the same before and after, and it never took the keyboard. How it is closed off, and what refuses it, is in `mcp/README.md`.
 
 ## Step 7: a whole fair game, to the rocket
 **Done: the third run launched a rocket at 24h09**, on a map drawn at random that nobody had looked at.
@@ -297,7 +300,8 @@ request. 3. to 6. are stages. 7. Every save goes to the main checkout's `out/run
 ### The third run: the rocket at 24h09
 Started on 2026-12-24 at 02:02 as "rocket-3" on seed 2323391180, drawn at random, with default settings, biters on, fair; ended at 02:44, after 42 minutes
 on the clock. One rocket launched, 19 deaths, nothing refused, no save loaded, no `lua`. Its record is in `library/records.jsonl`; saves, logs, the site and the Steam checksums
-(the same before and after) are in `out/runs/rocket-3/` of the main checkout. There are no pictures of it: it was played without a window.
+(the same before and after) are in `out/runs/rocket-3/` of the main checkout. It was played without a window;
+the pictures below were taken afterwards from copies of its saves (`mcp/play/pictures.ts`).
 
 | Game time | What |
 |---|---|
@@ -318,6 +322,14 @@ on the clock. One rocket launched, 19 deaths, nothing refused, no save loaded, n
 | 20h03 | The silo, and 61 rocket parts by 20h19 |
 | 20h33 to 23h23 | Eight parts in three hours: rocket fuel is out, and biters from the west took the poles the silo hung on |
 | 24h08 | 100 parts, launch |
+
+![0h14: steam power, with the first coal drills to the left](images/2026-12-rocket-3-opening.jpg)
+![13h43: the factory, all but the silo standing](images/2026-12-rocket-3-factory.jpg)
+![23h51: the sixteen labs, four radars below them](images/2026-12-rocket-3-labs.jpg)
+![23h51: the three refineries and what is made of their oil](images/2026-12-rocket-3-oil.jpg)
+![24h13: the silo after the launch](images/2026-12-rocket-3-silo.jpg)
+![24h13: the outpost, with drills on both sides of the furnaces](images/2026-12-rocket-3-outpost.jpg)
+![24h13: the six wells and their turrets](images/2026-12-rocket-3-wells.jpg)
 
 What was not clean about it:
 - **The scripts were mended twice while the game ran.** At 19h42: they shared 13 purple packs evenly among 16 labs, which rounds down to none for each. At 23h14: the refineries stood full of gas that nothing used any more, so

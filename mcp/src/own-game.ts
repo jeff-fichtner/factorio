@@ -1,18 +1,33 @@
 import { spawn } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { constants, setPriority } from "node:os";
+import { constants, freemem, setPriority } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { changedFiles, closedProgram, CLOSED_SETTINGS, closeOff, installedProgram, mustBeClosed, mustBeRead, mustHaveSaidClosed, openSettings, playersFiles } from "./closed.ts";
+import { playersGame, startGuard } from "./guard.ts";
 import { Link } from "./link.ts";
 import { factorioProcesses, type GameProcess } from "./processes.ts";
 import { readZip, writeZip } from "./zip.ts";
 
-/** Where the AI's own game lives: a data folder that is nobody else's, the port its Live Link answers on, and whether it may open a window. */
-export interface OwnGameSettings { install: string; data: string; port: number; window: boolean }
+/** Where the AI's own game lives: a data folder that is nobody else's, and the port its Live Link answers on. */
+export interface OwnGameSettings { install: string; data: string; port: number; standIn?: StandIn }
 
-/** The game these tools started last, written down in the data folder as it starts, so that another session finds it. */
-interface Started { pid: number; save: string; window: boolean; started_at: string }
+/** For a program that stands in for the game in a test: its SHA-256, the folder that counts as a Steam library, the memory it needs, and another script to watch it. */
+export interface StandIn { sum: string; library: string; needsMb: number; guard?: string }
+
+/**
+ * The game these tools started last, written down in the data folder as it starts, so that another session finds it.
+ * players_files is what the player's own files were before a window opened.
+ */
+interface Started { pid: number; save: string; window: boolean; started_at: string; players_files?: string[] }
+
+/**
+ * What the watch over a window writes down (guard.ps1): that it is awake and over which game, whether it has looked at
+ * everything once and seen the window below all others, and why it ended a game.
+ */
+interface Guard { pid: number; game: number; looked: boolean; below: boolean }
+interface Stopped { pid: number; at: string; reason: string }
 
 /** How long after the moment written down a process may have begun and still be the one started then. */
 const STARTED_WITHIN_MS = 10_000;
@@ -30,13 +45,18 @@ export type Unsaved = { save_as: string } | { discard: true };
 const START_TIMEOUT_MS = 180_000;
 const MOD = resolve(import.meta.dirname, "..", "..", "mods", "live-link");
 
-/** Factorio's Steam id. Without it a windowed game started outside Steam asks Steam to start it again, without its arguments. */
-const STEAM_APP_ID = "427520";
+/** What a game with a window takes at its most (3,934 MB, while it loads), and what has to stay free for everything else on the computer. */
+const WINDOW_NEEDS_MB = 4_000;
+const LEFT_FREE_MB = 4_000;
+
+/** How long the watch over a window may take to wake, and then to take hold of the game. */
+const GUARD_WAKES_MS = 20_000;
 
 /**
  * The AI's own game: started, stopped, saved and loaded in its own data folder. It starts on saves in that folder
  * only, and stops only a process it started itself: one with its data folder on its command line whose id and start
- * time are the ones written down when it was started.
+ * time are the ones written down when it was started. In a window it runs from a copy of the program that has no way to
+ * Steam or the web (closed.ts), with a watch beside it (guard.ps1) that ends it when a game of the player's starts.
  */
 export class OwnGame {
   readonly #settings: OwnGameSettings;
@@ -47,7 +67,8 @@ export class OwnGame {
     this.#link = link;
     link.mayAsk = () => {
       if (!this.isUp()) {
-        throw new Error("the AI's own game is not running: start_game starts a save, new_game makes one");
+        const stopped = this.#stopped();
+        throw new Error(`the AI's own game is not running: ${stopped === undefined ? "" : `it was ended because ${stopped.reason}; `}start_game starts a save, new_game makes one`);
       }
     };
   }
@@ -62,7 +83,9 @@ export class OwnGame {
   get #startedFile(): string { return join(this.#settings.data, "started.json"); }
   get #outputFile(): string { return join(this.#settings.data, "game-output.log"); }
   get #saves(): string { return join(this.#settings.data, "saves"); }
-  get #exe(): string { return join(this.#settings.install, "bin", "x64", "factorio.exe"); }
+  get #exe(): string { return installedProgram(this.#settings.install); }
+  get #guardFile(): string { return join(this.#settings.data, "guard.json"); }
+  get #stoppedFile(): string { return join(this.#settings.data, "stopped.json"); }
 
   // The data folder ---------------------------------------------------------------------------
 
@@ -78,11 +101,13 @@ export class OwnGame {
     for (const folder of ["config", "mods", "saves"]) {
       mkdirSync(join(this.#settings.data, folder), { recursive: true });
     }
-    const data = this.#settings.data.replaceAll("\\", "/");
+    const plain = (path: string) => path.replaceAll("\\", "/");
+    // Without its version the game takes the file for one of an older game and resets it.
     writeFileSync(this.#configFile, [
-      "[path]", "read-data=__PATH__executable__/../../data", `write-data=${data}`,
-      "[other]", "enable-blueprint-storage-cloud-sync=false", "enable-steam-networking=false",
-      "[graphics]", "full-screen=false", "",
+      "; version=13",
+      "[path]", `read-data=${plain(join(this.#settings.install, "data"))}`, `write-data=${plain(this.#settings.data)}`,
+      "[other]", ...Object.entries(CLOSED_SETTINGS).map(([key, value]) => `${key}=${value}`),
+      "[graphics]", "full-screen=false", "graphics-quality=high", "",
     ].join("\n"));
     // Copied over the game's copy, so the data-stage changes written into it stay.
     cpSync(MOD, join(this.#settings.data, "mods", "live-link"), { recursive: true });
@@ -97,6 +122,12 @@ export class OwnGame {
 
   #started(): Started | undefined {
     return existsSync(this.#startedFile) ? (JSON.parse(readFileSync(this.#startedFile, "utf8")) as Started) : undefined;
+  }
+
+  /** Why the watch ended the game started last, when it did. */
+  #stopped(): Stopped | undefined {
+    const stopped = readJson<Stopped>(this.#stoppedFile);
+    return stopped !== undefined && stopped.pid === this.#started()?.pid ? stopped : undefined;
   }
 
   /** Whether a process runs in this data folder, by the config file named on its command line. */
@@ -131,6 +162,10 @@ export class OwnGame {
     if (ours === undefined) {
       if (started === undefined) {
         return { state: "not running", ...rest };
+      }
+      const stopped = this.#stopped();
+      if (stopped !== undefined) {
+        return { state: "ended by its watch", save: started.save, started_at: started.started_at, ended_at: stopped.at, note: `${stopped.reason}; what was not saved is lost`, ...rest };
       }
       return { state: "crashed", save: started.save, started_at: started.started_at, note: "the game these tools started is gone, and they did not stop it", last_log_lines: this.#lastLines(15), ...rest };
     }
@@ -249,53 +284,134 @@ export class OwnGame {
     }
   }
 
-  /** Refuses a window that is not allowed. Asked before anything is stopped or made for it. */
-  checkWindow(window: boolean): void {
-    if (window && !this.#settings.window) {
-      throw new Error("a window is refused: the Steam version of the game signs in to Steam when it opens one, and writes player-data.json and achievements to the Steam Cloud of whoever is signed in, whatever data folder it runs in. Without a window it does not use Steam. FACTORIO_OWN_WINDOW=allow in this server's settings allows it");
+  /**
+   * Fails unless a window may open now: the program is one that can be closed off, no game of the player's runs, and
+   * the computer keeps enough memory. Asked before anything is stopped or made for it.
+   */
+  async mayOpen(window: boolean): Promise<void> {
+    if (!window) {
+      return;
+    }
+    const { data, install, standIn } = this.#settings;
+    mustBeRead(install, standIn && [standIn.sum]);
+    const theirs = await playersGame(data, standIn?.library);
+    if (theirs !== undefined) {
+      throw new Error(`a window is refused: ${theirs}; try again when it is closed`);
+    }
+    const needs = standIn?.needsMb ?? WINDOW_NEEDS_MB;
+    // The one that is up gives its memory back before the next one starts.
+    const free = Math.round(freemem() / 2 ** 20) + ((await this.#look()).ours?.megabytes ?? 0);
+    if (free < needs + LEFT_FREE_MB) {
+      throw new Error(`a window is refused: ${free} MB of memory is free, the game takes up to ${needs} MB, and ${LEFT_FREE_MB} MB has to stay free for the rest of the computer`);
     }
   }
 
   async start(save: string, window: boolean): Promise<Record<string, unknown>> {
-    this.checkWindow(window);
     await this.#mustBeFree();
     const file = this.#existing(save);
+    await this.mayOpen(window);
     this.prepare();
     const before = Date.now();
-    const args = window
-      ? ["--load-game", file, "--disable-audio", "--window-size", "1600x900", "--disable-migration-window"]
-      : ["--start-server", file, "--server-settings", join(this.#settings.data, "server-settings.json"), "--bind", "127.0.0.1:0"];
-    const pid = this.#launch(args, window, save);
+    const pid = window ? await this.#launchWindow(file, save) : this.#launchHidden(file, save);
     let ping: unknown;
     let character: unknown;
     try {
+      if (window) {
+        await this.#watchSays(pid, "take hold of it", () => true);
+      }
       ping = await this.#answers(pid);
+      if (window) {
+        await this.#mustHaveStartedClosed();
+        await this.#watchSays(pid, "look at everything once", (guard) => guard.looked);
+        await this.#watchSays(pid, "see its window below all others", (guard) => guard.below);
+      }
       character = await this.#link.request("own_character");
     } catch (error) {
+      const stopped = this.#stopped();
       await end(pid);
       rmSync(this.#startedFile, { force: true });
-      throw error;
+      throw stopped === undefined ? error : new Error(`the game was ended as it started: ${stopped.reason}`);
     }
     return { state: "running", pid, save, window, seconds: (Date.now() - before) / 1000, game: ping, character };
   }
 
-  #launch(args: string[], window: boolean, save: string): number {
+  /** Starts the game without a window, where it does not use Steam. */
+  #launchHidden(file: string, save: string): number {
+    const args = ["--start-server", file, "--server-settings", join(this.#settings.data, "server-settings.json"), "--bind", "127.0.0.1:0"];
+    return this.#launch({ exe: this.#exe, args, environment: process.env }, { save, window: false });
+  }
+
+  /** Starts the closed-off copy in a window, once everything it could send is closed and the watch over it is awake. */
+  async #launchWindow(file: string, save: string): Promise<number> {
+    const { install, data } = this.#settings;
+    const environment = closeOff(install, data);
+    mustBeClosed(install, data, this.#configFile, environment);
+    const players_files = await playersFiles();
+    await this.#wakeGuard();
+    const args = ["--load-game", file, "--disable-audio", "--window-size", "1600x900", "--disable-migration-window"];
+    return this.#launch({ exe: closedProgram(data), args, environment }, { save, window: true, players_files });
+  }
+
+  /** Starts the watch and waits until it is awake. It looks for the player's games itself before it says so. */
+  async #wakeGuard(): Promise<void> {
+    for (const old of [this.#guardFile, this.#stoppedFile, this.#startedFile, join(this.#settings.data, "watched.json")]) {
+      rmSync(old, { force: true });
+    }
+    startGuard(this.#settings.data, this.#settings.standIn?.library, undefined, this.#settings.standIn?.guard);
+    const until = Date.now() + GUARD_WAKES_MS;
+    while (readJson<Guard>(this.#guardFile) === undefined) {
+      const stopped = readJson<Stopped>(this.#stoppedFile);
+      if (stopped !== undefined || Date.now() > until) {
+        throw new Error(`a window is refused: ${stopped?.reason ?? "the watch over it did not start"}`);
+      }
+      await sleep(20);
+    }
+  }
+
+  /** Waits until the watch holds the game that was just started, from when on the game ends with the watch, and says something of it. */
+  async #watchSays(pid: number, what: string, says: (guard: Guard) => boolean): Promise<void> {
+    const until = Date.now() + GUARD_WAKES_MS;
+    while (true) {
+      const guard = readJson<Guard>(this.#guardFile);
+      if (guard?.game === pid && says(guard)) {
+        return;
+      }
+      if (!isUp(pid) || Date.now() > until) {
+        throw new Error(`the game was stopped as it started: ${isUp(pid) ? `the watch did not ${what}` : "it ended by itself"}`);
+      }
+      await sleep(20);
+    }
+  }
+
+  /** Fails when the game that has just started is not as closed off as its files said, or the player's own files have changed. */
+  async #mustHaveStartedClosed(): Promise<void> {
+    mustHaveSaidClosed(readFileSync(join(this.#settings.data, "factorio-current.log"), "utf8"));
+    const open = openSettings(this.#configFile);
+    if (open.length > 0) {
+      throw new Error(`the game was stopped: it changed its settings as it started: ${open.join("; ")}`);
+    }
+    const changed = changedFiles(this.#started()!.players_files!, await playersFiles());
+    if (changed.length > 0) {
+      throw new Error(`the game was stopped: files of the player's changed while it started: ${changed.join("; ")}`);
+    }
+  }
+
+  #launch({ exe, args, environment }: { exe: string; args: string[]; environment: NodeJS.ProcessEnv }, about: Pick<Started, "save" | "window" | "players_files">): number {
     // A log of an earlier start would be read as this one's.
     rmSync(join(this.#settings.data, "factorio-current.log"), { force: true });
     const output = openSync(this.#outputFile, "w");
     const started_at = new Date().toISOString();
-    const game = spawn(this.#exe, ["--config", this.#configFile, ...args, "--enable-lua-udp", String(this.#settings.port)], {
-      detached: true, windowsHide: !window, stdio: ["ignore", output, output],
-      env: window ? { ...process.env, SteamAppId: STEAM_APP_ID, SteamGameId: STEAM_APP_ID } : process.env,
+    const game = spawn(exe, ["--config", this.#configFile, ...args, "--enable-lua-udp", String(this.#settings.port)], {
+      detached: true, windowsHide: !about.window, stdio: ["ignore", output, output], env: environment,
     });
     closeSync(output);
     if (game.pid === undefined) {
-      throw new Error(`the game could not be started: ${this.#exe}`);
+      throw new Error(`the game could not be started: ${exe}`);
     }
     game.unref();
     // It takes all the processor it can get: whatever a person does on this computer goes first.
     setPriority(game.pid, constants.priority.PRIORITY_BELOW_NORMAL);
-    const started: Started = { pid: game.pid, save, window, started_at };
+    const started: Started = { pid: game.pid, started_at, ...about };
     writeFileSync(this.#startedFile, JSON.stringify(started, null, 2));
     return game.pid;
   }
@@ -318,29 +434,31 @@ export class OwnGame {
 
   /** Stops the game these tools started, after saving it or saying that what is unsaved is thrown away. */
   async stop(unsaved: Unsaved): Promise<Record<string, unknown>> {
-    const { ours, stranger } = await this.#look();
+    const { ours, stranger, started } = await this.#look();
     if (ours === undefined) {
       if (stranger !== undefined) {
         throw new Error(`the game in this data folder (pid ${stranger.pid}) was not started by these tools; they will not stop it`);
       }
       const crashed = this.#started() !== undefined;
+      const stopped = this.#stopped();
       rmSync(this.#startedFile, { force: true });
-      return { state: "not running", note: crashed ? "it had stopped by itself (crashed or closed by someone)" : "it was not running" };
+      return { state: "not running", note: stopped !== undefined ? `its watch had ended it: ${stopped.reason}` : crashed ? "it had stopped by itself (crashed or closed by someone)" : "it was not running" };
     }
     const saved = "save_as" in unsaved ? await this.save(unsaved.save_as) : undefined;
     await end(ours.pid);
     rmSync(this.#startedFile, { force: true });
-    return { state: "not running", stopped: ours.pid, ...(saved ? { saved } : { discarded: true }) };
+    const players = started!.players_files === undefined ? {} : { players_files_changed: changedFiles(started!.players_files, await playersFiles()) };
+    return { state: "not running", stopped: ours.pid, ...(saved ? { saved } : { discarded: true }), ...players };
   }
 
   /** Makes a new map, starts it, gives it its character and saves it. */
   async create(game: NewGame, window: boolean): Promise<Record<string, unknown>> {
-    this.checkWindow(window);
     await this.#mustBeFree();
     const file = this.#savePath(game.name);
     if (existsSync(file)) {
       throw new Error(`a save named ${game.name} exists already`);
     }
+    await this.mayOpen(window);
     this.prepare();
     const before = Date.now();
     const args = ["--config", this.#configFile, "--create", file];
@@ -362,8 +480,7 @@ export class OwnGame {
     }
     const made = (Date.now() - before) / 1000;
     // The character begins without a window, where the game's opening scene and message have no one to wait for.
-    const args2 = ["--start-server", file, "--server-settings", join(this.#settings.data, "server-settings.json"), "--bind", "127.0.0.1:0"];
-    const pid = this.#launch(args2, false, game.name);
+    const pid = this.#launchHidden(file, game.name);
     try {
       await this.#answers(pid);
       if (game.map_settings !== undefined) {
@@ -441,7 +558,7 @@ export class OwnGame {
     const bench = mkdtempSync(join(this.#settings.data, "edit-"));
     // Its port is any free one, read from its log, and reached by a link of its own.
     const unused = new Link(0);
-    const copy = new OwnGame({ install: this.#settings.install, data: bench, port: 0, window: false }, unused);
+    const copy = new OwnGame({ install: this.#settings.install, data: bench, port: 0 }, unused);
     unused.close();
     copy.prepare();
     cpSync(join(this.#settings.data, "mods", "live-link"), join(bench, "mods", "live-link"), { recursive: true });
@@ -457,7 +574,7 @@ export class OwnGame {
     }
     const file = join(bench, "saves", `${as}.zip`);
     writeFileSync(file, writeZip(entries));
-    const pid = copy.#launch(["--start-server", file, "--server-settings", join(bench, "server-settings.json"), "--bind", "127.0.0.1:0"], false, as);
+    const pid = copy.#launchHidden(file, as);
     let link: Link | undefined;
     try {
       link = new Link(await copy.#portFromLog(pid));
@@ -510,6 +627,18 @@ function isFree(port: number): Promise<boolean> {
     socket.once("error", (error: NodeJS.ErrnoException) => (error.code === "EADDRINUSE" ? done(false) : failed(error)));
     socket.bind(port, "127.0.0.1", () => socket.close(() => done(true)));
   });
+}
+
+/** What a file of the watch says, or nothing while it is away: each writing replaces it. */
+function readJson<T>(file: string): T | undefined {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as T;
+  } catch (error) {
+    if (["ENOENT", "EBUSY", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 function isPlain(path: string): boolean {

@@ -11,7 +11,7 @@ export function registerOwnGameTools(context: ToolContext, game: OwnGame | undef
     }
     return game;
   };
-  const window = z.boolean().describe("false runs the game without a window, faster. true opens one, muted, where pictures can be taken; refused unless this server's settings allow it, because a window writes to Steam Cloud");
+  const window = z.boolean().describe("false runs the game without a window, faster. true opens one, muted and below all other windows, where pictures can be taken: from a copy of the program that has no way to Steam or the web. Refused while a game of the player's runs or memory is short, and ended when a game of theirs starts: save first what should last");
   const name = z.string().describe("A save's name, without .zip");
   const unsaved = {
     save_as: z.string().optional().describe("Save the running game under this name first"),
@@ -32,7 +32,7 @@ export function registerOwnGameTools(context: ToolContext, game: OwnGame | undef
   };
 
   server.registerTool("game_status", {
-    description: "Whether the AI's own game runs: running, not answering (loading, paused or stuck), crashed, not running, or taken by a game these tools did not start; with its save, window and last log lines. Also names any other Factorio on this computer, which is never touched.",
+    description: "Whether the AI's own game runs: running, not answering (loading, paused or stuck), crashed, ended by its watch (a window closes when a game of the player's starts), not running, or taken by a game these tools did not start; with its save, window and last log lines. Also names any other Factorio on this computer, which is never touched.",
   }, async () => text(await own().status()));
 
   server.registerTool("saves", { description: "The saves in the AI's own data folder, newest first." }, async () => text(own().saves()));
@@ -56,7 +56,7 @@ export function registerOwnGameTools(context: ToolContext, game: OwnGame | undef
     description: "Changes to another save: stops the running game, after saving it or discarding it, and starts on the save.",
     inputSchema: { save: name, window, ...unsaved },
   }, async ({ save, window, ...args }) => {
-    own().checkWindow(window);
+    await own().mayOpen(window);
     if (args.save_as !== save) {
       own().checkSave(save);
     }
@@ -78,7 +78,7 @@ export function registerOwnGameTools(context: ToolContext, game: OwnGame | undef
     description: "Saves the running game, stops it and starts it again on that save, with or without a window: also how to change between the two.",
     inputSchema: { save_as: z.string(), window },
   }, async ({ save_as, window }) => {
-    own().checkWindow(window);
+    await own().mayOpen(window);
     await own().stop({ save_as });
     return loaded(await own().start(save_as, window));
   });

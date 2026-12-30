@@ -103,6 +103,7 @@ return function(link)
     freeplay("set_skip_intro", true)
     if not freeplay("get_init_ran") then
       force.chart(surface, { { -200, -200 }, { 200, 200 } })
+      storage.look_at_start = true
       if not freeplay("get_disable_crashsite") then
         surface.daytime = 0.7
         crash_site.create_crash_site(surface, { -5, -6 }, util.copy(freeplay("get_ship_items")),
@@ -431,6 +432,8 @@ return function(link)
       local entity = want.entity
       if not entity.valid then
         return true, "the entity is gone"
+      elseif link.hidden(entity) then
+        return true, "the entity is out of sight"
       end
       for name, count in pairs(want.holds or {}) do
         if entity.get_item_count(name) < count then
@@ -515,12 +518,12 @@ return function(link)
     local at, r = character.position, SIGHT_CHUNKS * 32
     character.surface.request_to_generate_chunks(at, SIGHT_CHUNKS)
     character.force.chart(character.surface, { { at.x - r, at.y - r }, { at.x + r, at.y + r } })
-  end
-
-  -- Whether a place is on the map: drawn, or seen and waiting to be drawn.
-  link.on_map = function(force, surface, position)
-    local chunk = { math.floor(position.x / 32), math.floor(position.y / 32) }
-    return force.is_chunk_charted(surface, chunk) or force.is_chunk_requested_for_charting(surface, chunk)
+    link.see_around(character.force, character.surface, at)
+    -- The map a new game begins with is drawn as its land is made, in the first seconds.
+    if storage.look_at_start and character.surface.is_chunk_generated({ -7, -7 }) and character.surface.is_chunk_generated({ 6, 6 }) then
+      link.see(character.force, character.surface, -7, -7, 6, 6)
+      storage.look_at_start = nil
+    end
   end
 
   -- Crafting by hand ------------------------------------------------------------------------
@@ -588,6 +591,9 @@ return function(link)
     link.count_crafts()
     if game.tick % 60 == 0 then
       look_around()
+    end
+    if game.tick % 600 == 0 then
+      link.watch_from_radars()
     end
     if storage.reload_at ~= nil and game.tick >= storage.reload_at then
       storage.reload_at = nil

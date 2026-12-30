@@ -50,6 +50,9 @@ export class Player {
   /** Each row of drills by its name. */
   rows = new Map<string, Row>();
 
+  /** Whether something stands where the factory is, wells included, and not at an outpost or left at a far nest. */
+  home: (e: Point) => boolean = () => { throw new Error("no site is planned yet: nothing is home"); };
+
   /** The data folder of the game played. */
   readonly data: string;
   position: Point = { x: 0, y: 0 };
@@ -192,6 +195,9 @@ export class Player {
       if (far(this.position, to) <= within) {
         return;
       }
+      if (result.detail === "no path" && (await this.stepBeside(to, within))) {
+        return;
+      }
       // Held up by something the pathfinder thought passable: a rock or a wreck is mined, and from a few tiles aside there is another way.
       if (await this.clearGround({ name: "iron-chest", x: this.position.x, y: this.position.y })) {
         continue;
@@ -209,6 +215,50 @@ export class Player {
       return;
     }
     throw new Error(`could not walk to ${at(to)}: ${JSON.stringify(result)}, at ${at(this.position)}`);
+  }
+
+  /**
+   * Walks to an open tile within reach of a place that is itself shut in by buildings: the pathfinder looks for a way to the
+   * place, and finds none though it can be reached from outside.
+   */
+  async stepBeside(to: Point, within: number): Promise<boolean> {
+    const R = Math.ceil(within) + 24, left = Math.floor(to.x) - R, top = Math.floor(to.y) - R, side = 2 * R + 1;
+    const { rows } = await this.op<{ rows: Record<string, string> }>("terrain", { area: { left_top: { x: left, y: top }, right_bottom: { x: left + side, y: top + side } } });
+    const open = Object.values(rows).map((row) => [...row].map((letter) => !"~#?BXOt".includes(letter)));
+    // Every open tile that can be walked to from the edge of the area.
+    const reached = new Set<number>();
+    const next: number[] = [];
+    const visit = (x: number, y: number) => {
+      const i = y * side + x;
+      if (open[y]?.[x] === true && !reached.has(i)) {
+        reached.add(i);
+        next.push(i);
+      }
+    };
+    for (let i = 0; i < side; i++) {
+      visit(i, 0);
+      visit(i, side - 1);
+      visit(0, i);
+      visit(side - 1, i);
+    }
+    while (next.length > 0) {
+      const i = next.pop()!, x = i % side, y = Math.floor(i / side);
+      visit(x + 1, y);
+      visit(x - 1, y);
+      visit(x, y + 1);
+      visit(x, y - 1);
+    }
+    const spots = [...reached].map((i) => ({ x: left + (i % side) + 0.5, y: top + Math.floor(i / side) + 0.5 }))
+      .filter((spot) => far(spot, to) <= within - 0.8).sort((a, b) => far(a, this.position) - far(b, this.position));
+    for (const spot of spots.filter((_, i) => i % 8 === 0).slice(0, 4)) {
+      const { task } = await this.op<{ task: number }>("walk_to", { position: spot, radius: 0.5 });
+      await this.task(task);
+      this.position = (await this.op<{ position: Point }>("actor")).position;
+      if (far(this.position, to) <= within) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Shoots what has come close, before it does anything else. */
@@ -244,8 +294,7 @@ export class Player {
     const near = [...this.standing.values()].filter((e) => /inserter|electric-pole|^pipe$|furnace|electric-mining-drill/.test(e.name) && gap(e) < 2.5)
       .sort((a, b) => large(a) - large(b) || gap(a) - gap(b)).slice(0, 12);
     for (const e of near) {
-      const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: e.$handle } });
-      if ((await this.task(task)).status !== "done") {
+      if ((await this.mine(e.$handle)).status !== "done") {
         continue;
       }
       this.standing.delete(at(e));
@@ -458,12 +507,32 @@ export class Player {
   async clearGround(plan: Plan): Promise<boolean> {
     const [w, h] = size(plan);
     const { entities } = await this.op<{ entities: Record<string, { $handle: number; name: string; type: string; position: Point }> }>("find", { near: { x: plan.x, y: plan.y }, radius: Math.max(w, h) / 2 + 2, force: "neutral", limit: 30 });
-    const lying = Object.values(entities).filter((e) => /wreck|rock|tree/.test(e.name));
+    // A tree is as thin as its trunk, a rock and a wreck are not.
+    const lying = Object.values(entities).filter((e) => /wreck|rock/.test(e.name) || (e.type === "tree" && Math.abs(e.position.x - plan.x) < w / 2 + 1 && Math.abs(e.position.y - plan.y) < h / 2 + 1));
+    let gone = false;
     for (const e of lying) {
-      const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: e.$handle } });
-      await this.task(task);
+      if ((await this.mine(e.$handle)).status === "done") {
+        gone = true;
+      }
     }
-    return lying.length > 0;
+    return gone;
+  }
+
+  /** Mines a thing in reach, or the tree, rock or wreck that is out of reach or stands before it from close by. */
+  async mine(handle: number): Promise<Task> {
+    let end: Task = { status: "none" };
+    for (let tries = 0; tries < 4; tries++) {
+      end = await this.task((await this.op<{ task: number }>("mine", { entity: { $handle: handle } })).task);
+      const { reason, position } = (end.detail ?? {}) as { reason?: string; position?: Point };
+      if (position === undefined || (reason !== "out of reach" && reason !== "something is in front of it")) {
+        return end;
+      }
+      // Trees and rocks are worked from close by.
+      const { task } = await this.op<{ task: number }>("walk_to", { position, radius: 2 });
+      await this.task(task, 30);
+      this.position = (await this.op<{ position: Point }>("actor")).position;
+    }
+    return end;
   }
 
   /** Walks a few tiles off a place, whichever side is open. */
@@ -565,8 +634,7 @@ export class Player {
 
   async mineEntity(entity: Entity): Promise<void> {
     await this.go(entity, 8.5);
-    const { task } = await this.op<{ task: number }>("mine", { entity: { $handle: entity.$handle } });
-    const end = await this.task(task);
+    const end = await this.mine(entity.$handle);
     if (end.status !== "done") {
       throw new GameError(`could not take down ${entity.name} at ${at(entity)}: ${JSON.stringify(end.detail)}`);
     }

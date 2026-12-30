@@ -104,10 +104,14 @@ return function(link)
     local entity
     if request.entity ~= nil then
       entity = link.entity_of(request.entity)
+      link.must_see(entity)
     else
+      if link.off_map(body.surface, position_of(request.position)) then
+        error("that place is not on the map yet")
+      end
       -- What a player's cursor would pick there: a building before the ore under it, never a character.
       for _, found in pairs(body.surface.find_entities_filtered{ position = position_of(request.position) }) do
-        if found.type ~= "character" and (entity == nil or entity.type == "resource") then
+        if found.type ~= "character" and not link.hidden(found) and (entity == nil or entity.type == "resource") then
           entity = found
         end
       end
@@ -126,6 +130,7 @@ return function(link)
   }
 
   -- Entities near a place, nearest first. Ore is summed up by kind: a patch is thousands of entities.
+  -- In a fair run, structures of others where nobody looks are those last seen there, with the tick of it and no handle.
   OPS.find = function(request)
     local body = link.body(request)
     local surface = body.surface
@@ -138,7 +143,9 @@ return function(link)
     local resources, others = {}, {}
     local me = character_of(body)
     for _, entity in pairs(surface.find_entities_filtered(filter)) do
-      if entity.type == "resource" then
+      if link.hidden(entity) then
+        -- A player would not know of it.
+      elseif entity.type == "resource" then
         local kind = resources[entity.name]
         local far = distance(center, entity.position)
         if kind == nil then
@@ -155,17 +162,29 @@ return function(link)
         others[#others + 1] = { entity = entity, far = distance(center, entity.position) }
       end
     end
+    -- A ghost is always one's own.
+    local remembered = request.ghost_name == nil and link.remembered(surface, { left = center.x - radius, right = center.x + radius, top = center.y - radius, bottom = center.y + radius }, request) or {}
+    for _, seen in ipairs(remembered) do
+      if distance(center, seen.position) <= radius then
+        others[#others + 1] = { seen = seen, far = distance(center, seen.position) }
+      end
+    end
     table.sort(others, function(a, b) return a.far < b.far end)
     local out = { center = center, radius = radius, count = #others, entities = {}, resources = {} }
     for i = 1, math.min(limit, #others) do
-      local d = describe(others[i].entity, 1)
-      d.distance = others[i].far
-      d.status = others[i].entity.status and STATUS_NAMES[others[i].entity.status] or nil
-      d["$object"], d.valid = nil, nil
-      if d.type == "entity-ghost" then
-        d.ghost_of = others[i].entity.ghost_name
+      local seen = others[i].seen
+      if seen ~= nil then
+        out.entities[i] = { name = seen.name, type = seen.type, position = seen.position, force_name = seen.force_name, seen_tick = seen.seen_tick, distance = others[i].far }
+      else
+        local d = describe(others[i].entity, 1)
+        d.distance = others[i].far
+        d.status = others[i].entity.status and STATUS_NAMES[others[i].entity.status] or nil
+        d["$object"], d.valid = nil, nil
+        if d.type == "entity-ghost" then
+          d.ghost_of = others[i].entity.ghost_name
+        end
+        out.entities[i] = d
       end
-      out.entities[i] = d
     end
     for name, kind in pairs(resources) do
       out.resources[name] = {
@@ -239,7 +258,9 @@ return function(link)
     local ore = {}
     for _, entity in pairs(surface.find_entities_filtered{ area = area }) do
       local letter
-      if entity.type == "resource" then
+      if link.hidden(entity) then
+        letter = nil
+      elseif entity.type == "resource" then
         letter = ORES[entity.name] or "r"
         if link.on_map(force, surface, entity.position) then
           ore[entity.name] = (ore[entity.name] or 0) + entity.amount
@@ -255,7 +276,9 @@ return function(link)
       elseif entity.force.name ~= "neutral" and entity.type ~= "character" then
         letter = "X"
       end
-      if entity.type == "resource" then
+      if letter == nil then
+        -- Nothing to draw.
+      elseif entity.type == "resource" then
         -- What stands on ore hides it, whichever of the two is found first.
         local row = grid[math.floor(entity.position.y) - top + 1]
         if row ~= nil and row[math.floor(entity.position.x) - left + 1] == "." then
@@ -263,12 +286,20 @@ return function(link)
         end
       elseif letter == "t" then
         draw(entity.position.x, entity.position.y, letter)
-      elseif letter ~= nil then
+      else
         local box = entity.bounding_box
         for y = math.floor(box.left_top.y), math.ceil(box.right_bottom.y) - 1 do
           for x = math.floor(box.left_top.x), math.ceil(box.right_bottom.x) - 1 do
             draw(x, y, letter)
           end
+        end
+      end
+    end
+    for _, seen in ipairs(link.remembered(surface, { left = left, right = left + width, top = top, bottom = top + height }, {})) do
+      local box = prototypes.entity[seen.name].collision_box
+      for y = math.floor(seen.position.y + box.left_top.y), math.ceil(seen.position.y + box.right_bottom.y) - 1 do
+        for x = math.floor(seen.position.x + box.left_top.x), math.ceil(seen.position.x + box.right_bottom.x) - 1 do
+          draw(x, y, "X")
         end
       end
     end

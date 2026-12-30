@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { add, clock, far, Player, type Entity, type Items, type Plan, at } from "./player.ts";
+import { add, clock, far, Player, type Entity, type Items, type Plan, type Point, at } from "./player.ts";
 
 /** The factory as a whole: what is still needed for the rocket, and the hauling that keeps every machine fed for it. */
 
@@ -28,8 +28,8 @@ export function waitsFor<S extends { plan?: Plan[]; after?: string }>(stages: S[
 }
 export const stackOf = (item: string) => DATA.stack[item] ?? 50;
 
-/** What no hand can make: its recipe takes a fluid, or it comes out of a furnace. */
-const byMachine = (item: string) => (recipes[recipeFor(item)]?.fluids?.length ?? 0) > 0 || item.endsWith("-plate") || item === "stone-brick" || item === "rocket-part";
+/** What no hand can make: its recipe takes a fluid, it comes out of a furnace, or it is for assemblers only. */
+const byMachine = (item: string) => item === "engine-unit" || (recipes[recipeFor(item)]?.fluids?.length ?? 0) > 0 || item.endsWith("-plate") || item === "stone-brick" || item === "rocket-part";
 
 const RAW = new Set(["iron-ore", "copper-ore", "coal", "stone", "water", "crude-oil", "wood", "petroleum-gas", "light-oil", "heavy-oil"]);
 const RECIPE_FOR: Record<string, string> = { "solid-fuel": "solid-fuel-from-light-oil" };
@@ -71,9 +71,6 @@ export function researchable(left: string[], done: Set<string>): string[] {
   return out;
 }
 
-/** Whether something stands where the factory is, and not left at a far nest. */
-export const near = (e: { x: number; y: number }): boolean => e.x > -130 && e.x < 180 && e.y > -90 && e.y < 310;
-
 /** What gets productivity modules, in the order of the ore they save, and how many each takes. */
 const FITTED = ["lab", "production-science-pack", "utility-science-pack", "chemical-science-pack", "rocket-part", "electronic-circuit", "advanced-circuit", "processing-unit", "low-density-structure", "engine-unit"];
 const MODULE = "productivity-module";
@@ -81,6 +78,31 @@ const fits = (e: Entity): number => {
   const slots = { lab: 2, "assembling-machine-2": 2, "rocket-silo": 4 }[e.name] ?? 0;
   return FITTED.includes(e.name === "lab" ? "lab" : e.name === "rocket-silo" ? "rocket-part" : e.recipe ?? "") ? slots : 0;
 };
+
+/** Shares what there is among those that ask for it, each by how much it asks; what is over after that goes out one by one, so that few packs among many labs still reach some. */
+export function shareOut(asked: Items[], there: Items): Items[] {
+  const demand: Items = {};
+  asked.forEach((items) => add(demand, items));
+  const out: Items[] = asked.map(() => ({}));
+  for (const [item, n] of Object.entries(demand)) {
+    let left = Math.min(n, Math.floor(there[item] ?? 0));
+    const share = left / n;
+    asked.forEach((items, i) => {
+      const part = Math.floor((items[item] ?? 0) * share);
+      if (part > 0) {
+        out[i]![item] = part;
+        left -= part;
+      }
+    });
+    for (let i = 0; i < asked.length && left > 0; i++) {
+      if ((asked[i]![item] ?? 0) > (out[i]![item] ?? 0)) {
+        out[i]![item] = (out[i]![item] ?? 0) + 1;
+        left--;
+      }
+    }
+  }
+  return out;
+}
 
 export class Factory {
   readonly p: Player;
@@ -95,6 +117,8 @@ export class Factory {
   wanted: string[] = [];
   /** Technologies whose science is made ahead, so that machines never wait for the last few packs of one. */
   ahead: string[] = [];
+  /** All that is wanted later: labs work on that while what is wanted now waits for something to be built. */
+  later: string[] = [];
   /** Only fuel is brought round: everything else is wanted for building. */
   fuelOnly = false;
   #all: Entity[] = [];
@@ -102,13 +126,19 @@ export class Factory {
   readonly #fed = new Set<Entity>();
   tick = 0;
 
-  constructor(p: Player) {
+  /** Where iron and coal lie at home: for digging by hand when no drill does. */
+  readonly #iron: Point;
+  readonly #coal: Point;
+
+  constructor(p: Player, { iron, coal }: { iron: Point; coal: Point }) {
     this.p = p;
+    this.#iron = iron;
+    this.#coal = coal;
   }
 
   async look(): Promise<Entity[]> {
     // An outpost's chests are not the factory's stores: it takes a trip to get to them.
-    this.#all = (await this.p.survey()).filter(near);
+    this.#all = (await this.p.survey()).filter(this.p.home);
     return this.#all;
   }
 
@@ -257,7 +287,10 @@ export class Factory {
 
   /** Fills the research queue along the path to what is wanted. */
   async study(done: Set<string>): Promise<{ left: string[]; current?: string; progress: number }> {
-    const left = path(this.wanted, done);
+    const wanted = path(this.wanted, done);
+    const made = new Set(this.#all.map((e) => e.recipe));
+    const filler = researchable(wanted, done).length > 0 ? [] : researchable(path(this.later, done), done).filter((name) => Object.keys(technologies[name]!.packs ?? {}).every((pack) => made.has(pack)));
+    const left = [...wanted, ...filler.slice(0, 3).filter((name) => !wanted.includes(name))];
     const state = await this.p.op<{ research: { current?: string; progress: number } }>("state");
     // Packs are made for what is wanted now: anything else at the head of the queue would wait for its packs for ever.
     const astray = state.research.current !== undefined && left.length > 0 && !left.includes(state.research.current);
@@ -322,22 +355,13 @@ export class Factory {
       want(s.inputs[0]!.chest, "coal", (stock.coal ?? 0) > 2500 ? 500 : 80);
     }
     const using: Items = {};
-    // Turrets take rounds without end: the machine that fills their belts, and no chest, is kept full whatever else is made.
-    const forTurrets = (s: Station) => s.output === undefined && s.recipe.endsWith("-magazine");
-    for (const s of stations.filter(forTurrets)) {
-      const runs = (stock["iron-plate"] ?? 0) > 1500 ? 200 : 50;
-      for (const [item, n] of Object.entries(recipes[s.recipe]!.in)) {
-        using[item] = (using[item] ?? 0) + n * runs;
-        want(s.inputs[0]!.chest, item, n * runs);
-      }
-    }
     const order = [...new Set(stations.map((s) => s.recipe))].sort((a, b) => depth(b) - depth(a));
     for (const name of this.fuelOnly ? [] : order) {
       const recipe = recipes[name];
       if (recipe === undefined) {
         continue;
       }
-      const group = stations.filter((s) => s.recipe === name && !forTurrets(s));
+      const group = stations.filter((s) => s.recipe === name);
       if (group.length === 0) {
         continue;
       }
@@ -391,16 +415,22 @@ export class Factory {
       }
     }
     // Everything that burns coal and is fed by hand.
+    // Until electric drills dig it, coal is dear.
+    const dear = !this.#all.some((e) => e.name === "electric-mining-drill" && far(e, this.#coal) < 60);
     for (const e of this.#all) {
-      const target = { "stone-furnace": 30, "steel-furnace": 30, "burner-mining-drill": 15, boiler: 5 }[e.name];
+      const target = { "stone-furnace": dear ? 8 : 30, "steel-furnace": 30, "burner-mining-drill": dear ? 8 : 15, boiler: dear ? 20 : 5 }[e.name];
       if (target !== undefined && !stations.some((s) => s.machine === e)) {
         want(e, "coal", target, 0.6);
       }
     }
-    for (const e of this.#all.filter((e) => e.name === "gun-turret" && near(e))) {
-      // Those on a belt are filled by it; a visit is for one that ran low all the same.
-      if ((e.holds?.["piercing-rounds-magazine"] ?? 0) < 4) {
-        want(e, "firearm-magazine", 10, 0.4);
+    // The better rounds go to the turrets once there are plenty beyond what science takes.
+    const rounds = this.#stored("piercing-rounds-magazine", stations) >= 200 ? "piercing-rounds-magazine" : "firearm-magazine";
+    for (const e of this.#all.filter((e) => e.name === "gun-turret")) {
+      const loaded = (e.holds?.["piercing-rounds-magazine"] ?? 0) + (e.holds?.["firearm-magazine"] ?? 0);
+      // A turret takes one kind at a time.
+      const same = (e.holds?.["piercing-rounds-magazine"] ?? 0) > 0 ? "piercing-rounds-magazine" : loaded > 0 ? "firearm-magazine" : rounds;
+      if (loaded < 5) {
+        want(e, same, 10);
       }
     }
     await this.#dig(needs, stations, held);
@@ -460,7 +490,7 @@ export class Factory {
 
   /** Repairs the turrets that suffered most, a few on each tour. */
   async #mend(): Promise<void> {
-    const hurt = this.#all.filter((e) => e.name === "gun-turret" && near(e) && (e.health ?? 400) < 260).sort((a, b) => a.health! - b.health!).slice(0, 6);
+    const hurt = this.#all.filter((e) => e.name === "gun-turret" && (e.health ?? 400) < 260).sort((a, b) => a.health! - b.health!).slice(0, 6);
     if (hurt.length === 0) {
       return;
     }
@@ -513,7 +543,7 @@ export class Factory {
 
   /** Brings iron ore, from chests where there is some and dug by hand where not, to furnaces that stand idle on the iron: the way out when no drill feeds them. */
   async ironByHand(count: number): Promise<void> {
-    const idle = this.#all.filter((e) => e.name.endsWith("furnace") && e.x > 10 && e.x < 42 && e.y > 44 && e.y < 72 && (e.holds?.["iron-ore"] ?? 0) === 0).slice(0, 12);
+    const idle = this.#all.filter((e) => e.name.endsWith("furnace") && far(e, this.#iron) < 60 && e.recipe !== "copper-plate" && (e.holds?.["copper-ore"] ?? 0) + (e.holds?.["copper-plate"] ?? 0) + (e.holds?.stone ?? 0) === 0 && (e.holds?.["iron-ore"] ?? 0) === 0).slice(0, 12);
     if (idle.length === 0) {
       return;
     }
@@ -522,8 +552,8 @@ export class Factory {
     const held = await this.p.have("iron-ore");
     if (held < count) {
       console.log(`  ${clock(this.tick)} digs ${count - held} iron ore by hand`);
-      await this.p.go({ x: 25, y: 44 }, 6);
-      await this.p.gather("iron-ore", count - held, 40);
+      await this.p.go(this.#iron, 12);
+      await this.p.gather("iron-ore", count - held, 60);
     } else {
       count = held;
     }
@@ -547,8 +577,8 @@ export class Factory {
     if (wanted < 40 || there >= wanted * 0.6) {
       return;
     }
-    await this.p.go({ x: -20, y: 52 }, 4);
-    await this.p.gather("coal", Math.min(200, Math.ceil(wanted - there)), 14);
+    await this.p.go(this.#coal, 12);
+    await this.p.gather("coal", Math.min(60, Math.ceil(wanted - there)), 60);
     held.coal = await this.p.have("coal");
   }
 
@@ -566,15 +596,15 @@ export class Factory {
     const demand: Items = {};
     needs.forEach((n) => add(demand, n.items));
     const short: Items = {};
-    const share: Items = {};
+    const there: Items = {};
     for (const [item, n] of Object.entries(demand)) {
-      const there = (free[item] ?? 0) + (sources.get(item) ?? []).reduce((sum, e) => sum + (e.holds?.[item] ?? 0), 0);
-      share[item] = Math.min(1, there / n);
-      if (there < n) {
-        short[item] = Math.ceil(n - there);
+      there[item] = (free[item] ?? 0) + (sources.get(item) ?? []).reduce((sum, e) => sum + (e.holds?.[item] ?? 0), 0);
+      if (there[item] < n) {
+        short[item] = Math.ceil(n - there[item]);
       }
     }
-    const todo = needs.map((n) => ({ entity: n.entity, items: Object.fromEntries(Object.entries(n.items).map(([i, c]) => [i, Math.floor(c * share[i]!)]).filter(([, c]) => (c as number) > 0)) as Items })).filter((n) => Object.keys(n.items).length > 0);
+    const shares = shareOut(needs.map((n) => n.items), there);
+    const todo = needs.map((n, i) => ({ entity: n.entity, items: shares[i]! })).filter((n) => Object.keys(n.items).length > 0);
     let delivered = 0;
     const room = Math.max(20, 72 - Object.keys(this.keep).reduce((n, i) => n + Math.ceil((held[i] ?? 0) / stackOf(i)), 0));
     while (todo.length > 0) {
@@ -708,25 +738,19 @@ export class Factory {
     return out;
   }
 
-  /** Trees are few on this map: the nearest first, then the wood to the west. */
+  /** From the trees near by, or from further off where there are none. */
   async #wood(n: number): Promise<void> {
-    const places = [{ x: 0, y: 125, radius: 60 }, { x: -200, y: 120, radius: 120 }];
-    for (const [i, place] of places.entries()) {
-      try {
-        await this.p.go(place, 6);
-        await this.p.gather("wood", Math.max(150, n), place.radius);
-        return;
-      } catch (error) {
-        if (i === places.length - 1 || !/nothing else gives wood/.test((error as Error).message)) {
-          throw error;
-        }
+    await this.p.gather("wood", Math.max(100, n), 100).catch(async (error: Error) => {
+      if (!/nothing else gives wood/.test(error.message)) {
+        throw error;
       }
-    }
+      await this.p.gather("wood", Math.max(100, n), 300);
+    });
   }
 
   /** Builds as much of a layout as its makings allow, in its order. Answers what the next piece lacks, or nothing when it is whole. */
   async buildSome(layout: Plan[]): Promise<Items> {
-    // Medium poles reach further and take no wood, which on this map lies among the nests.
+    // Medium poles reach further and take no wood, which may lie among nests.
     const pole = (await this.researched()).has("electric-energy-distribution-1") ? "medium-electric-pole" : "small-electric-pole";
     for (;;) {
       const todo = this.p.missing(layout).map((e) => (e.name === "small-electric-pole" ? { ...e, name: pole } : e));
@@ -772,7 +796,8 @@ export class Factory {
 }
 
 const p0 = (p: Player) => ({ x: p.position.x, y: p.position.y });
-const region = (e: Entity) => (e.y > 30 ? 0 : 1000) + e.x;
+/** Neighbours come one after another: strips across the factory, each from west to east. */
+const region = (e: Entity) => Math.floor(e.y / 50) * 10_000 + e.x;
 
 /** A short way round these places: always the nearest next. */
 function tourOf(from: { x: number; y: number }, places: Entity[]): Entity[] {

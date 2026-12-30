@@ -11,7 +11,7 @@ dist/
 # Secrets
 .env
 .env.own
-.env.lab
+.env.lab*
 
 # Copies of saves, data dumps, downloaded tools and run logs
 out/

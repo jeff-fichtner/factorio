@@ -518,6 +518,22 @@ return function(link)
     end
   end
 
+  -- The nearest enemy the map shows.
+  local function nearest_seen(surface, force, position, radius)
+    local found = surface.find_nearest_enemy{ position = position, max_distance = radius, force = force }
+    if found == nil or not link.hidden(found) then
+      return found
+    end
+    local best, near = nil, math.huge
+    for _, entity in pairs(surface.find_entities_filtered{ position = position, radius = radius, force = "enemy", is_military_target = true }) do
+      local d = distance(entity.position, position)
+      if d < near and not link.hidden(entity) then
+        best, near = entity, d
+      end
+    end
+    return best
+  end
+
   STEP.fight = function(task, body)
     if body.health < task.stop_health then
       stand_down(body)
@@ -525,10 +541,10 @@ return function(link)
       return
     end
     if task.target == nil or not task.target.valid or game.tick % 15 == 0 then
-      local found = body.surface.find_nearest_enemy{ position = body.position, max_distance = task.radius, force = body.force }
+      local found = nearest_seen(body.surface, body.force, body.position, task.radius)
       if found == nil or distance(found.position, task.center) > task.radius then
         -- None near the character: the nearest to the middle of the area is walked to.
-        found = body.surface.find_nearest_enemy{ position = task.center, max_distance = task.radius, force = body.force }
+        found = nearest_seen(body.surface, body.force, task.center, task.radius)
       end
       if found ~= task.target then
         task.route, task.asked = nil, nil

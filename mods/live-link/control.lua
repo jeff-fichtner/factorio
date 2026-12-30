@@ -6,7 +6,7 @@
 --
 -- The parts: this file holds the link, anything by name, walking, mining and building; own.lua the AI's
 -- character, runs and the pace of the game; look.lua reading at a glance; actions.lua what hands do;
--- route.lua belts, pipes, poles, inserters and blueprints.
+-- route.lua belts, pipes, poles, inserters and blueprints; sight.lua what the map shows, which a fair run is held to.
 --
 -- Game objects in answers are described with a handle ({ "$object": class, "$handle": n, ... });
 -- a request passes { "$handle": n } where it means that object. Handles live in this game
@@ -56,6 +56,8 @@ local function is_sequence(t)
 end
 
 local describe
+-- What the parts of the mod share.
+local link = {}
 
 local function describe_entries(source, depth)
   local out, n = {}, 0
@@ -93,6 +95,9 @@ describe = function(v, depth)
     return describe_entries(v, depth)
   end
   if class ~= nil then
+    if link.unseen(v) then
+      return { ["$object"] = class, ["$hidden"] = "not on the map as it was last seen" }
+    end
     local d = { ["$object"] = class, ["$handle"] = remember(v) }
     for _, field in ipairs(SUMMARY) do
       local ok, value = pcall(function() return v[field] end)
@@ -121,6 +126,7 @@ local function resolve(v)
     if object == nil then
       error("handle " .. tostring(v["$handle"]) .. " is not known: handles do not survive a load, and old ones are dropped")
     end
+    link.must_see(object)
     return object
   end
   local out = {}
@@ -156,6 +162,7 @@ local function walk(value, path)
       error("path step " .. i .. " (" .. tostring(key) .. ") is nil")
     end
     value = nextValue
+    link.must_see(value)
   end
   return value
 end
@@ -226,11 +233,12 @@ end
 
 -- Events ------------------------------------------------------------------------------------
 
--- What the parts of the mod share.
-local link = {}
 local mod_handlers = {}
 
 local function record_event(event)
+  if link.unseen_event(event) then
+    return
+  end
   local name = storage.event_names[event.name]
   local list = storage.events
   list[#list + 1] = { event = name, tick = event.tick, data = describe(event, 2) }
@@ -367,6 +375,22 @@ local function finish_mining(task, player, status, detail)
   finish(task, status, detail)
 end
 
+-- Points the character at an entity and answers where: at its middle, or at another part of it where something in front, a tree's crown say, covers that.
+-- Where all of it is covered, the answer also names what is in front.
+local function aim_at(player, entity)
+  local box, middle = entity.selection_box, entity.position
+  local w, h = (box.right_bottom.x - box.left_top.x) * 0.4, (box.right_bottom.y - box.left_top.y) * 0.4
+  local c = { x = (box.left_top.x + box.right_bottom.x) / 2, y = (box.left_top.y + box.right_bottom.y) / 2 }
+  for _, at in ipairs{ middle, { x = c.x, y = c.y + h }, { x = c.x - w, y = c.y + h }, { x = c.x + w, y = c.y + h }, { x = c.x - w, y = c.y }, { x = c.x + w, y = c.y }, { x = c.x, y = c.y - h }, { x = c.x - w, y = c.y - h }, { x = c.x + w, y = c.y - h } } do
+    player.update_selected_entity(at)
+    if player.selected == entity then
+      return at
+    end
+  end
+  player.update_selected_entity(middle)
+  return middle, player.selected
+end
+
 STEP.mine = function(task, player)
   local entity = task.entity
   if not entity.valid then
@@ -397,7 +421,16 @@ STEP.mine = function(task, player)
     end
   end
   -- A chest whose contents do not fit is worked to the end and stays: the work begins again with nothing gained.
-  if entity.type ~= "resource" then
+  -- Trees and rocks hold nothing, and where two overlap the work begins again when the other one falls.
+  local aim, front = aim_at(player, entity)
+  -- What nature has in front falls first, if it is in reach.
+  if front ~= nil and not ((front.type == "tree" or front.type == "simple-entity") and player.can_reach_entity(front)) then
+    finish_mining(task, player, "failed", { reason = "something is in front of it", in_front = front.name, position = front.position })
+    return
+  end
+  if front ~= nil then
+    task.progress = nil
+  elseif entity.type ~= "resource" and entity.type ~= "tree" and entity.type ~= "simple-entity" then
     local progress = player.character_mining_progress
     if task.progress ~= nil and progress < task.progress - 0.5 then
       finish_mining(task, player, "failed", { reason = "no room in the inventory for what " .. entity.name .. " holds" })
@@ -405,8 +438,7 @@ STEP.mine = function(task, player)
     end
     task.progress = progress
   end
-  player.update_selected_entity(entity.position)
-  player.mining_state = { mining = true, position = entity.position }
+  player.mining_state = { mining = true, position = aim }
 end
 
 local function step_tasks()
@@ -479,7 +511,11 @@ OPS.call = function(request)
     error("no method " .. tostring(request.method))
   end
   local args = resolve(request.args or {})
-  return results(table.pack(fn(table.unpack(args, 1, request.arg_count or #args))), request.depth or 2)
+  local count = request.arg_count or #args
+  if link.fair() then
+    return results(link.call_by_map(object, request.method, args, count), request.depth or 2)
+  end
+  return results(table.pack(fn(table.unpack(args, 1, count))), request.depth or 2)
 end
 
 OPS.release = function(request)
@@ -536,14 +572,21 @@ OPS.screenshot = function(request)
   if player == nil then
     error("a picture needs a game with a window: no player is here to render it")
   end
+  local surface = request.surface and game.surfaces[request.surface] or player.surface
+  local position = request.position and position_of(request.position) or player.position
+  local resolution, zoom = request.resolution or { x = 1280, y = 720 }, request.zoom or 1
+  local across, down = resolution.x / 64 / zoom, resolution.y / 64 / zoom
+  if not link.looked_at(surface, { left = position.x - across, right = position.x + across, top = position.y - down, bottom = position.y + down }) then
+    error("refused: the picture would show ground nobody looks at, and the run is played fairly")
+  end
   local path = "live-link/" .. request.name .. ".png"
   game.take_screenshot{
     player = player,
     by_player = player,
-    surface = request.surface or player.surface,
-    position = request.position and position_of(request.position) or nil,
-    resolution = request.resolution or { x = 1280, y = 720 },
-    zoom = request.zoom or 1,
+    surface = surface,
+    position = position,
+    resolution = resolution,
+    zoom = zoom,
     path = path,
     show_gui = request.show_gui or false,
     show_entity_info = request.show_entity_info ~= false,
@@ -572,9 +615,13 @@ OPS.mine = function(request)
   local player = actor_of(request)
   local entity = resolve(request.entity)
   if entity == nil and request.position ~= nil then
+    local position = position_of(request.position)
+    if link.off_map(player.surface, position) then
+      error("that place is not on the map yet")
+    end
     -- What a player clicking there would mine: a building on top before the ore under it, never a character.
-    for _, found in pairs(player.surface.find_entities_filtered{ position = position_of(request.position) }) do
-      if found.type ~= "character" and found.minable and (entity == nil or entity.type == "resource") then
+    for _, found in pairs(player.surface.find_entities_filtered{ position = position }) do
+      if found.type ~= "character" and found.minable and not link.hidden(found) and (entity == nil or entity.type == "resource") then
         entity = found
       end
     end
@@ -710,7 +757,9 @@ local function problems_of(surface, force, layout, resource)
   local problems = {}
   for i, e in ipairs(layout) do
     local proto = prototypes.entity[e.name]
-    if not surface.can_place_entity{ name = e.name, position = e.position, direction = e.direction, force = force, build_check_type = defines.build_check_type.manual } then
+    if link.off_map(surface, e.position) then
+      problems[#problems + 1] = { entity = i, name = e.name, problem = "not on the map yet" }
+    elseif not link.can_place(surface, force, e.name, e.position, e.direction, "manual") then
       problems[#problems + 1] = { entity = i, name = e.name, problem = "blocked" }
     elseif proto.type == "mining-drill" then
       local r = proto.mining_drill_radius
@@ -754,11 +803,15 @@ OPS.fit = function(request)
   local points = {}
   if site.resource ~= nil then
     for _, r in pairs(surface.find_entities_filtered{ position = center, radius = radius, type = "resource", name = site.resource }) do
-      points[#points + 1] = r.position
+      if not link.off_map(surface, r.position) then
+        points[#points + 1] = r.position
+      end
     end
   elseif site.tile_layer ~= nil then
     for _, t in pairs(surface.find_tiles_filtered{ position = center, radius = radius, collision_mask = site.tile_layer }) do
-      points[#points + 1] = { x = t.position.x + 0.5, y = t.position.y + 0.5 }
+      if not link.off_map(surface, t.position) then
+        points[#points + 1] = { x = t.position.x + 0.5, y = t.position.y + 0.5 }
+      end
     end
   else
     local r = math.ceil(radius)
@@ -815,7 +868,7 @@ OPS.place = function(request)
     if ghost and not link.on_map(game.forces[force], surface, e.position) then
       error("entity " .. i .. " (" .. e.name .. ") is somewhere not on the map yet")
     end
-    if not surface.can_place_entity{ name = e.name, position = e.position, direction = e.direction, force = force, build_check_type = defines.build_check_type[ghost and "manual_ghost" or "script"] } then
+    if not link.can_place(surface, force, e.name, e.position, e.direction, ghost and "manual_ghost" or "script") then
       error("entity " .. i .. " (" .. e.name .. ") cannot be placed at " .. e.position.x .. "," .. e.position.y)
     end
   end
@@ -936,7 +989,7 @@ OPS.sources = function(request)
     local d = distance(actor.position, entity.position)
     if d < far then
       local key = entity.name .. "@" .. entity.position.x .. "," .. entity.position.y
-      if not skip[key] then
+      if not skip[key] and not link.off_map(entity.surface, entity.position) then
         nearest, far = { ["$handle"] = 0, key = key, name = entity.name, position = entity.position, resource = entity.type == "resource", entity = entity }, d
       end
     end
@@ -968,7 +1021,7 @@ OPS.capture = function(request)
   if request.area ~= nil then
     local surface = request.surface and game.surfaces[request.surface] or body_of(request).surface
     for _, e in pairs(surface.find_entities_filtered{ area = request.area, force = request.force or "player" }) do
-      if e.type ~= "character" then
+      if e.type ~= "character" and not link.hidden(e) then
         local recipe = nil
         if e.type == "assembling-machine" then
           local r = e.get_recipe()
@@ -1028,7 +1081,7 @@ OPS.status = function(request)
   local out = {}
   for i, e in ipairs(request.entities) do
     local found = surface.find_entity(e.name, e.position) or surface.find_entity("entity-ghost", e.position)
-    if found == nil then
+    if found == nil or link.hidden(found) then
       out[i] = { name = e.name, gone = true }
     else
       local d = { name = found.name, status = found.status and link.STATUS_NAMES[found.status] or nil }
@@ -1077,6 +1130,7 @@ link.describe, link.resolve, link.object_name, link.remember = describe, resolve
 link.position_of, link.distance, link.item_for, link.data_changes = position_of, distance, item_for, data_changes
 link.actor, link.body, link.new_task, link.finish = actor_of, body_of, new_task, finish
 
+require("sight")(link)
 require("own")(link)
 require("actions")(link)
 require("look")(link)

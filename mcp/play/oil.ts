@@ -1,8 +1,9 @@
 import { pipeline } from "./pipes.ts";
-import type { Plan } from "./player.ts";
+import type { Plan, Point } from "./player.ts";
 
 /**
- * Oil, south-east of the factory: three wells far to the south, three refineries, and two rows of machines on one line of pipes at y 60.5.
+ * Oil: three refineries, and two rows of machines on one line of pipes at y 60.5, as one block with coordinates of its own (BLOCK), which
+ * site.ts sets down as a whole. Crude oil comes in from the south, water from the north.
  * North of that line stand the machines that use a fluid, south of it those that make one, so each part of the line holds one fluid:
  * petroleum gas in the west, then acid, then lubricant. Machines on light oil and concrete stand south of the refineries.
  */
@@ -10,6 +11,9 @@ import type { Plan } from "./player.ts";
 const N = 0, E = 4, S = 8, W = 12;
 const REFINERIES = [52.5, 60.5, 68.5];
 const small = (x: number, y: number): Plan => ({ name: "small-electric-pole", x, y });
+/** The ground the block takes, and the tiles beyond its edge where its two pipes end. */
+export const BLOCK = { left: 45, top: 54, right: 112, bottom: 81 };
+export const CRUDE_INLET: Point = { x: 90.5, y: 81.5 }, WATER_INLET: Point = { x: 46.5, y: 53.5 };
 
 /** A machine with a chest it is fed from and one it fills, its fluid side south or north. x is the machine's middle. */
 function cell(x: number, y: number, machine: string, recipe: string, direction: number, feeds: "both" | "in" | "out" = "both"): Plan[] {
@@ -33,24 +37,15 @@ export const oilPoles: Plan[] = [
   ...[60.5, 66.5, 72.5, 76.5].map((y) => small(45.5, y)), ...[53.5, 59.5, 65.5, 71.5, 77.5, 83.5].map((x) => small(x + 3, 75.5)), small(50.5, 75.5), small(56.5, 71.5), small(64.5, 71.5),
 ];
 
-/** What brings the crude: wells, their pipes and poles, and the line north. */
-export const wells: Plan[] = [
-  { name: "pumpjack", x: 78.5, y: 239.5, direction: W }, { name: "pumpjack", x: 80.5, y: 236.5, direction: W }, { name: "pumpjack", x: 82.5, y: 228.5, direction: W },
-];
-export const crudeLine: Plan[] = pipeline([[76.5, 238.5], [76.5, 235.5], [76.5, 227.5], [76.5, 225.5], [90.5, 225.5], [90.5, 73.5], [69.5, 73.5], [61.5, 73.5], [53.5, 73.5]], (_, y) => Math.abs(y - 91.5) < 3)
-  .concat(pipeline([[76.5, 235.5], [78.5, 235.5]]), pipeline([[76.5, 227.5], [80.5, 227.5]]));
-export const wellPoles: Plan[] = [
-  ...[...Array(22)].map((_, i) => small(92.5, 78.5 + 7 * i)), small(92.5, 229.5),
-  small(86.5, 230.5), small(82.5, 231.5), small(82.5, 234.5), small(77.5, 237.5),
-];
+/** From the inlet to the refineries. */
+export const crude: Plan[] = pipeline([[90.5, 80.5], [90.5, 73.5], [69.5, 73.5], [61.5, 73.5], [53.5, 73.5]]);
 
-/** At the wells, too far for the belt: filled by hand. */
-export const wellTurrets: Plan[] = [[73, 232], [87, 232], [80, 245], [73, 243]].map(([x, y]) => ({ name: "gun-turret", x: x!, y: y! }));
+/** Where a pumpjack gives its oil, from its middle, by the way it faces. */
+export const JACK_OUTPUTS: { direction: number; x: number; y: number }[] = [{ direction: N, x: 1, y: -2 }, { direction: E, x: 2, y: 1 }, { direction: S, x: -1, y: 2 }, { direction: W, x: -2, y: -1 }];
 
 /** Water for sulfur, the first of the machines that need it. */
 export const water: Plan[] = [
-  { name: "offshore-pump", x: 64.5, y: 41.5, direction: E },
-  ...pipeline([[63.5, 41.5], [46.5, 41.5], [46.5, 64.5], [lightCrackers[0]! + 1, 64.5], [lightCrackers[1]! + 1, 64.5], [sulfur + 1, 64.5]]),
+  ...pipeline([[46.5, 54.5], [46.5, 64.5], [lightCrackers[0]! + 1, 64.5], [lightCrackers[1]! + 1, 64.5], [sulfur + 1, 64.5]]),
   ...[60.5, 61.5, 62.5, 63.5].map((y): Plan => ({ name: "pipe", x: sulfur + 1, y })),
 ];
 
@@ -83,6 +78,11 @@ export const oilLines: Plan[] = [
 ];
 
 export const plastics: Plan[] = plastic.flatMap((x) => cell(x, UPPER, "chemical-plant", "plastic-bar", S));
+/**
+ * What one of the plastic plants makes once the rocket is all that is left: hardly anything else takes the gas by then, and refineries full of it
+ * stop, which ends the light oil that rocket fuel is made of. The other goes on with the plastic that low density structures take.
+ */
+export const gasFuel: Plan[] = plastic.slice(1).map((x): Plan => ({ name: "chemical-plant", x, y: UPPER, direction: S, recipe: "solid-fuel-from-petroleum-gas", change: true }));
 export const sulfurCell: Plan[] = cell(sulfur, UPPER, "chemical-plant", "sulfur", S, "out");
 export const acidCell: Plan[] = [
   ...cell(acid, MIDDLE, "chemical-plant", "sulfuric-acid", S, "in"),

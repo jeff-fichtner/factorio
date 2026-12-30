@@ -1,0 +1,9 @@
+{
+  "name": "guide",
+  "version": "0.1.0",
+  "title": "Guide",
+  "author": "Jeff Fichtner",
+  "factorio_version": "2.1",
+  "description": "Says what to do right now: the top three things to do next, counted from your own factory. Science first, then safety, then the rocket.",
+  "dependencies": ["base >= 2.1"]
+}
